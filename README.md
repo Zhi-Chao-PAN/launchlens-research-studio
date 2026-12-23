@@ -47,8 +47,8 @@ Start with [the short trial guide](docs/TRIAL_GUIDE.md). The empty workspace als
 ## 🚀 Quick Start
 
 ```bash
-# Install dependencies
-npm install
+# Install the locked dependencies with Node.js 24.x
+npm ci
 
 # Start dev server
 npm run dev

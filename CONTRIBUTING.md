@@ -8,8 +8,8 @@ Thanks for your interest in contributing! This document covers the development w
 
 ### Prerequisites
 
-- Node.js 20+ (project tested on 20.x and 22.x)
-- npm 10+ (or pnpm 9+ / yarn 4+ — examples use npm)
+- Node.js 24.x, matching the project engine and CI
+- npm with the checked-in package-lock.json
 - Git
 
 ### First-time setup
@@ -17,7 +17,7 @@ Thanks for your interest in contributing! This document covers the development w
 ```bash
 git clone https://github.com/Zhi-Chao-PAN/launchlens-research-studio.git
 cd launchlens-research-studio
-npm install
+npm ci
 npm run dev
 ```
 
@@ -32,6 +32,8 @@ npm test            # Vitest
 ```
 
 All three should pass before submitting a PR.
+
+For dependency updates, keep Next.js and eslint-config-next on the same release, and update Vitest together with its UI and V8 coverage packages. Run `npm audit --omit=dev` and `npm audit` to check both dependency sets. A registry error leaves the audit incomplete. Run the full coverage suite and a production build after installing from the lockfile.
 
 ---
 
