@@ -9,6 +9,7 @@ import Link from "next/link";
 import type { SynthesisOutput } from "@/lib/research/synthesis-parser";
 import { historicalReportMarkdown } from "@/lib/export/history-markdown";
 import { buildHistoricalJsonExport } from "@/lib/export/history-json";
+import { ReviewDialog } from "@/components/review/ReviewDialog";
 import { useToast } from "@/components/toast/ToastContext";
 import { isRunStarred, toggleStar } from "@/lib/research/starred";
 import { listTemplates, createTemplate } from "@/lib/research/templates";
@@ -1297,6 +1298,9 @@ export default function ResearchDetailPage({ params }: { params: Promise<{ id: s
           />
         )}
 
+        {run?.dossier && canDistributeReport && (
+          <ReviewDialog key={`review-${run.id}`} report={() => buildHistoricalJsonExport(run, synthesis)} />
+        )}
         {run?.dossier && (
           <HistoricalDossierPanel
             key={run.id}

@@ -1,11 +1,22 @@
 ﻿"use client";
 
+import { usePathname } from "next/navigation";
+import { useLocale } from "@/lib/i18n/LocaleProvider";
 import { useNetworkState } from "@/lib/hooks/use-network-state";
 
 export function NetworkStatus() {
   const { isOnline, effectiveType } = useNetworkState();
 
+  const { locale } = useLocale();
+  const pathname = usePathname();
   if (isOnline) return null;
+  if (pathname === "/review") {
+    return (
+      <div role="status" className="review-workspace order-first shrink-0 bg-amber-100 px-3 py-2 text-center text-sm text-amber-950">
+        {locale === "zh-CN" ? "当前已离线，仍可打开文件并保存核对进度。" : "Offline. You can still open files and save your review."}
+      </div>
+    );
+  }
 
   return (
     <div className="network-status-banner offline">

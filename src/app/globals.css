@@ -10425,6 +10425,16 @@ select.form-input {
   color: #94a3b8;
 }
 
+/* The offline reader uses local system fonts even without a Geist asset. */
+.review-workspace {
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.review-workspace button[aria-current="true"],
+.review-workspace blockquote {
+  border-left-color: rgb(var(--primary));
+}
+
 /* ===== Network Status (Round 101) ===== */
 
 .network-status-banner {

@@ -21,6 +21,7 @@ import { ResearchProtocolPanel } from "@/components/studio/ResearchProtocolPanel
 import { ResearchTeamRoster, WorkspaceStatsStrip } from "@/components/studio/WorkspaceSummary";
 import { AgentCard } from "@/components/agents/AgentCard";
 import { ReportView } from "@/components/report/ReportView";
+import { reviewCopy } from "@/components/review/copy";
 import { ExportActions } from "@/components/report/ExportActions";
 import { ShareButton } from "@/components/report/ShareButton";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
@@ -44,7 +45,7 @@ import { trackResearchFunnelEvent } from "@/lib/analytics/research-funnel-client
 
 export default function Home() {
   useFreezeMode();
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   // R219: split the hook into `session` (long-lived) and `transient`
   // (rate-limit / reconnect / polling) so the rate-limit pill and
   // connection banner can subscribe to transient without dragging the
@@ -588,6 +589,9 @@ export default function Home() {
               <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-600 sm:text-base">
                 {t("workspace.hero.subtitle")}
               </p>
+              <a href="/review" className="mt-2 inline-block text-sm font-medium text-foreground underline underline-offset-4">
+                {reviewCopy(locale).try}
+              </a>
             </div>
 
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">

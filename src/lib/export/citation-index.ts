@@ -7,7 +7,7 @@ interface Passage {
   references: { agent: AgentId; citationId: string }[];
 }
 
-interface ItemReference {
+export interface ItemReference {
   citationId: string;
   status: "recorded" | "missing_excerpt" | "unresolved" | "ambiguous";
   passageIndexes: number[];
@@ -27,10 +27,11 @@ export interface CitationIndex {
 
 // Each local ID may have several distinct records. A record without an
 // excerpt still participates in disambiguation, but has no passage index.
+type SavedCitation = Pick<SourceCitation, "title" | "url" | "snippet" | "id">;
 type LocalCatalog = Map<string, Map<string, number | undefined>>;
 
 /** A URL identifies a location, while the recorded excerpt identifies the passage there. */
-export function savedPassage(agent: AgentId, citation: SourceCitation) {
+export function savedPassage(agent: AgentId, citation: SavedCitation) {
   const snippet = typeof citation.snippet === "string" ? citation.snippet : "";
   const text = snippet.trim();
   const url = typeof citation.url === "string" && citation.url.trim() ? citation.url : undefined;
@@ -40,7 +41,7 @@ export function savedPassage(agent: AgentId, citation: SourceCitation) {
 
 function collectPassages(
   agent: AgentId,
-  citations: AgentOutput["citations"],
+  citations: SavedCitation[],
   passages: Passage[],
   indexByPassage: Map<string, number>,
 ): LocalCatalog {
@@ -100,6 +101,13 @@ function item(agent: AgentId, path: string, ids: unknown, catalog: LocalCatalog)
 
 function isItem(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** Resolve against the agent's own catalog, even if another agent reused an ID. */
+export function createReferenceResolver(agent: AgentId, citations: SavedCitation[]) {
+  const passages: Passage[] = [];
+  const catalog = collectPassages(agent, citations, passages, new Map());
+  return (id: string) => resolveReference(id, catalog);
 }
 
 export function buildCitationIndex(outputs: Partial<Record<AgentId, AgentOutput | null | undefined>>): CitationIndex {

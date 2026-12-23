@@ -286,3 +286,9 @@ it.each([401, 403, 404])("removes the previous JSON download while a new request
   expect(screen.queryByRole("button", { name: /^Export/ })).toBeNull();
   expect(createObjectURL).not.toHaveBeenCalled();
 });
+
+it("keeps a single review entry after other historical controls rerender", async () => {
+  await loadPage(historicalRun("full"));
+  await download("JSON");
+  expect(screen.getAllByRole("button", { name: "Review evidence" })).toHaveLength(1);
+});

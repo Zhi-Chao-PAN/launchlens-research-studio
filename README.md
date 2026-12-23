@@ -118,9 +118,23 @@ An empty item reference list is labelled `uncited` if the output explicitly stor
 
 In a Studio JSON report, `outputs` contains the agents' estimates and conclusions. Where recorded, `evidence` describes the retrieval behind each agent and `validation.provenance` identifies mock or degraded outputs. Standard records structural checks and marks claim verification as `not_run`. Deep records the review status for individual claims; resolve supporting and contradicting source IDs within `validation.reviewSources`. A Deep support review leaves factual accuracy `not_established`. Older sessions can omit either ledger.
 
+### Review evidence and resume offline
+
+Open **Review evidence** in a completed Studio report or a historical report with a saved dossier. To try it without starting research, open [the local reader](http://localhost:3000/review) after `npm run dev`. The English and Chinese sample uses a fictional tool library. Once the page has loaded, you can disconnect and keep working.
+
+1. Use **Open JSON** for Studio reports (1.0.0, 1.1.0, 1.2.0), history exports (v1 with a v1 dossier) or a saved review (v1). The reader rebuilds each link from that agent’s catalog. Legacy summary-only records have no item-level findings.
+2. Search market estimates, competitors, pain points, excerpts and notes. Filter **Source gaps** to find absent, empty, ambiguous or unresolved references. A quote can disagree with a finding. Your **Reviewed** decision records your own assessment and leaves source gaps and any Deep verification records unchanged.
+3. Add a next step and select **Follow up**. **Download open tasks** writes a plain-text list of pending and follow-up items, including notes. **Save review JSON** downloads the question, displayed findings, references, decisions and review notes. Reopen that file in the reader to resume. Keep the original report for other agents and verification ledgers.
+
+The reader processes files in memory. It does not upload them, fetch citations automatically or write decisions to browser storage. Save before navigating away and keep downloads private. The review excludes the original session ID and personal notes. Explicitly opening a source leaves the app. Review files are editable and carry no authenticity guarantee.
+
+The file and expanded worksheet limit is 8 MiB. Each competitor or pain section supports up to 100 findings, each agent up to 512 sources, each finding up to 32 references and each note up to 1,000 characters. Invalid files leave the current review open.
+
+Run `npm test -- src/lib/review` for reader tests. For the offline browser checks, start the app on loopback and run `E2E_PORT=3000 node e2e/review-e2e.js` with Playwright Chromium installed. Set `CHROME_PATH` to use an existing Chrome executable. The test disconnects its own browser context and saves desktop and mobile screenshots under `screenshots/`.
+
 ### Reading exported reports
 
-The following checks used synthetic v1.1.0 and v1.2.0 reports in which two agents cited different passages under the same ID and URL. Studio's Markdown copy and download actions read the report object in memory. The repository has no full-report file importer.
+The following checks used synthetic v1.1.0 and v1.2.0 reports in which two agents cited different passages under the same ID and URL. Studio's Markdown copy and download actions read the report object in memory. The local reader projects a subset of the report without importing it into research history.
 
 | Local reader and input | v1.1.0 | v1.2.0 |
 | --- | --- | --- |

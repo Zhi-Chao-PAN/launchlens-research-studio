@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useCallback, useMemo } from "react";
+import { ReviewDialog } from "@/components/review/ReviewDialog";
 import { useToast } from "@/components/toast/ToastContext";
 import type { ResearchSession } from "@/lib/schema/research-schema";
 import { markdownFromResearchExport } from "@/lib/export/markdown-formatter";
@@ -266,6 +267,7 @@ export function ExportActions({ session }: ExportActionsProps) {
       <p className="text-xs text-slate-500 mb-3">
         Download the report, or copy a version to paste into other tools.
       </p>
+      <ReviewDialog key={session.id} report={() => buildResearchExport(session)} />
       <label className="mb-3 flex items-start gap-2 text-xs text-foreground">
         <input type="checkbox" className="mt-0.5" checked={includeNotes}
           onChange={(event) => setIncludeNotes(event.target.checked)} />
