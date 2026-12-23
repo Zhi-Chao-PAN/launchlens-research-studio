@@ -125,7 +125,7 @@ describe("myFunction", () => {
 });
 ```
 
-For browser-dependent code (hooks, components), use `// @vitest-environment jsdom` at the top of the test file or configure in `vitest.config.ts`.
+For browser-dependent code (hooks, components), use `// @vitest-environment jsdom` at the top of the test file or configure in `vitest.config.mts`.
 
 ### Running tests
 
