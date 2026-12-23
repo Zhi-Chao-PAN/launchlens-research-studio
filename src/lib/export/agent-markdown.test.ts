@@ -66,6 +66,47 @@ describe("agent-markdown", () => {
     expect(md).toContain("1. [Gartner Report]");
   });
 
+  it("keeps the estimate's reference with the table when the section is copied", () => {
+    const md = generateAgentMarkdown("market-sizer", market);
+    const table = md.split("## Market Size")[1].split("## Key Trends")[0];
+    expect(table).toContain("c1");
+    expect(md).toContain("No claim review recorded in this excerpt.");
+  });
+
+  it("keeps a competitor's source and weaknesses with that competitor", () => {
+    const competitor = {
+      id: "a", name: "Studio A", tagline: "", strengths: [], weaknesses: ["Manual export"],
+      pricing: { min: 10, max: 10, model: "monthly", currency: "USD" },
+      positioning: "niche" as const, differentiation: "", citations: ["price-a"],
+    };
+    const md = generateAgentMarkdown("competitor-analyst", {
+      agent: "competitor-analyst", summary: "", gaps: [], competitiveMatrix: [],
+      competitors: [competitor, { ...competitor, id: "b", name: "Studio B", weaknesses: ["Slow sync"], citations: [] }],
+      citations: [{ ...market.citations[0], id: "price-a", title: "Fixture price list", url: undefined, agent: "competitor-analyst" }],
+    });
+    const [first, second] = md.split("### Studio A")[1].split("### Studio B");
+    expect(first).toContain("price-a");
+    expect(first).toContain("Manual export");
+    expect(first).not.toContain("Slow sync");
+    expect(second.split("## Market Gaps")[0]).toContain("No source cited for this item.");
+    expect(md).toContain("Fixture price list");
+    expect(md).not.toContain("](#)");
+  });
+
+  it("keeps a missing pain-point reference visible even when the agent lists another source", () => {
+    const md = generateAgentMarkdown("pain-detective", {
+      agent: "pain-detective", summary: "", unmetNeeds: [], userPersonas: [],
+      painPoints: [{
+        id: "p1", pain: "Manual reporting", frequency: "rare", severity: "mild",
+        quotes: [], userSegments: [], citations: ["missing-id"],
+      }],
+      citations: [{ ...market.citations[0], agent: "pain-detective" }],
+    });
+    const pain = md.split("## Pain Points")[1].split("## Unmet Needs")[0];
+    expect(pain).toContain("missing-id");
+    expect(pain).not.toContain("c1");
+  });
+
   it("generateAgentMarkdown for synthesis renders scores and insights", () => {
     const md = generateAgentMarkdown("synthesis", synth);
     expect(md).toContain("Opportunity Score");

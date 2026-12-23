@@ -171,7 +171,7 @@ Research Studio uses a **5 + 1** agent architecture:
 - Assigns confidence levels based on multi-agent agreement
 - Calculates opportunity score and risk score (0-100)
 - Generates an executive summary
-- Produces a `launchlensBrief` importable into launchlens-ai
+- Produces a free-text `launchlensBrief`. The Export panel builds the structured handoff from all agents' outputs.
 
 ### Output Schema (`SynthesisOutput`)
 
@@ -194,7 +194,7 @@ Research Studio uses a **5 + 1** agent architecture:
 3. Identifying highest-confidence insights
 4. Assessing opportunity and risk scores
 5. Synthesizing executive summary
-6. Generating importable launch brief
+6. Drafting the free-text launch brief
 
 ---
 

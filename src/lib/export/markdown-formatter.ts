@@ -11,8 +11,11 @@ import type {
   PricingScoutOutput,
   ChannelScoutOutput,
   SynthesisOutput,
-  SourceCitation,
+  ValidationLedger,
 } from "@/lib/schema/research-schema";
+import type { ResearchExport } from "./json-formatter";
+import { formatItemSources, formatSourceList } from "./markdown-sources";
+import { formatItemReview } from "./markdown-review";
 
 const AGENT_TITLE: Record<AgentId, string> = {
   "market-sizer": "Market Sizer",
@@ -49,17 +52,7 @@ function confidenceBadge(level: "low" | "medium" | "high"): string {
   return map[level];
 }
 
-function formatCitations(citations: SourceCitation[]): string {
-  if (!citations || citations.length === 0) return "_No citations_\n";
-  return citations
-    .map((c, i) => {
-      const url = c.url ? ` — [link](${c.url})` : "";
-      return `${i + 1}. **${c.title}**${url} _(${confidenceBadge(c.confidence)})_\n   > ${c.snippet}`;
-    })
-    .join("\n\n");
-}
-
-function formatMarketSizer(o: MarketSizerOutput): string {
+function formatMarketSizer(o: MarketSizerOutput, validation?: ValidationLedger): string {
   const m = o.marketSize;
   return [
     `### Market Size Estimate\n`,
@@ -72,23 +65,32 @@ function formatMarketSizer(o: MarketSizerOutput): string {
     `| Unit | ${m.unit} |`,
     `| Confidence | ${confidenceBadge(m.confidence)} |`,
     ``,
+    formatItemSources(m.sources, o.citations),
+    `_These references apply to the market estimate as a whole._`,
+    ``,
+    validation?.version === 2
+      ? [["TAM", "tam"], ["SAM", "sam"], ["SOM", "som"], ["Growth rate", "growthRate"]]
+          .map(([label, field]) => `**${label} review**\n\n${formatItemReview(o, `/marketSize/${field}`, validation)}`)
+          .join("\n\n")
+      : formatItemReview(o, "/marketSize/tam", validation),
+    ``,
     `### Key Trends\n`,
     ...o.keyTrends.map((t) => {
       const icon = t.impact === "positive" ? "📈" : t.impact === "negative" ? "📉" : "➡️";
-      return `- ${icon} **${t.trend}**\n  _Evidence:_ ${t.evidence}`;
+      return `- ${icon} **${t.trend}**\n  _Agent rationale:_ ${t.evidence}`;
     }),
     ``,
     `### Target Segments\n`,
     ...o.targetSegments.map((s) => `- **${s.name}** (~${fmtMoney(s.size, m.currency)}): ${s.description}`),
     ``,
-    `### Citations\n${formatCitations(o.citations)}`,
+    `### Citations\n\n${formatSourceList(o.citations)}`,
   ].join("\n");
 }
 
-function formatCompetitorAnalyst(o: CompetitorAnalystOutput): string {
+function formatCompetitorAnalyst(o: CompetitorAnalystOutput, validation?: ValidationLedger): string {
   return [
     `### Competitive Landscape\n`,
-    ...o.competitors.map((c) => {
+    ...o.competitors.map((c, index) => {
       const url = c.url ? ` (${c.url})` : "";
       return [
         `#### ${c.name}${url}`,
@@ -104,20 +106,22 @@ function formatCompetitorAnalyst(o: CompetitorAnalystOutput): string {
         ``,
         `**Weaknesses:**`,
         ...c.weaknesses.map((w) => `  - ${w}`),
-        ``,
+        `\n${formatItemSources(c.citations, o.citations)}\n`,
+        formatItemReview(o, `/competitors/${index}`, validation),
+        `\n`,
       ].filter(Boolean).join("\n");
     }),
     `### Market Gaps\n`,
     ...o.gaps.map((g) => `- **${g.gap}** _(${g.difficulty} difficulty)_\n  _Opportunity:_ ${g.opportunity}`),
     ``,
-    `### Citations\n${formatCitations(o.citations)}`,
+    `### Citations\n\n${formatSourceList(o.citations)}`,
   ].join("\n");
 }
 
-function formatPainDetective(o: PainDetectiveOutput): string {
+function formatPainDetective(o: PainDetectiveOutput, validation?: ValidationLedger): string {
   return [
     `### User Pain Points\n`,
-    ...o.painPoints.map((p) => {
+    ...o.painPoints.map((p, index) => {
       const sev = p.severity === "critical" ? "🔴" : p.severity === "significant" ? "🟡" : "⚪";
       const freq = p.frequency === "common" ? "common" : p.frequency === "occasional" ? "occasional" : "rare";
       return [
@@ -125,6 +129,10 @@ function formatPainDetective(o: PainDetectiveOutput): string {
         ...p.quotes.map((q) => `> "${q.text}" — _${q.source}_`),
         ``,
         `**Affected segments:** ${p.userSegments.join(", ")}`,
+        ``,
+        formatItemSources(p.citations, o.citations),
+        ``,
+        formatItemReview(o, `/painPoints/${index}`, validation),
         ``,
       ].join("\n");
     }),
@@ -140,7 +148,7 @@ function formatPainDetective(o: PainDetectiveOutput): string {
       ...p.frustrations.map((f) => `  - ${f}`),
       ``,
     ].join("\n")),
-    `### Citations\n${formatCitations(o.citations)}`,
+    `### Citations\n\n${formatSourceList(o.citations)}`,
   ].join("\n");
 }
 
@@ -162,7 +170,7 @@ function formatPricingScout(o: PricingScoutOutput): string {
     `### Recommendations\n`,
     ...o.recommendations.map((r) => `- **${r.tier}:** ${fmtMoney(r.price)} — _${r.rationale}_`),
     ``,
-    `### Citations\n${formatCitations(o.citations)}`,
+    `### Citations\n\n${formatSourceList(o.citations)}`,
   ].join("\n");
 }
 
@@ -190,7 +198,7 @@ function formatChannelScout(o: ChannelScoutOutput): string {
     `|-------|---------------|-------------|`,
     ...o.contentTopics.map((t) => `| ${t.topic} | ${t.searchVolume} | ${t.competition} |`),
     ``,
-    `### Citations\n${formatCitations(o.citations)}`,
+    `### Citations\n\n${formatSourceList(o.citations)}`,
   ].join("\n");
 }
 
@@ -224,23 +232,31 @@ function formatSynthesis(o: SynthesisOutput): string {
     }),
     ``,
     `### Recommended Next Step\n\n${o.recommendedNextStep}\n`,
-    `### Citations\n${formatCitations(o.citations)}`,
+    `### Citations\n\n${formatSourceList(o.citations)}`,
   ].join("\n");
 }
 
-function formatAgent(agentId: AgentId, output: AgentOutput): string {
+export function formatAgentMarkdown(output: AgentOutput, validation?: ValidationLedger, illustrative = false): string {
+  const agentId = output.agent;
   const title = AGENT_TITLE[agentId];
   const summary = (output as { summary?: string }).summary;
+  const hasMockProvenance = illustrative || validation?.provenance.mockAgents.includes(agentId)
+    || validation?.provenance.degradedAgents.includes(agentId);
   let body = "";
   switch (output.agent) {
-    case "market-sizer": body = formatMarketSizer(output); break;
-    case "competitor-analyst": body = formatCompetitorAnalyst(output); break;
-    case "pain-detective": body = formatPainDetective(output); break;
+    case "market-sizer": body = formatMarketSizer(output, validation); break;
+    case "competitor-analyst": body = formatCompetitorAnalyst(output, validation); break;
+    case "pain-detective": body = formatPainDetective(output, validation); break;
     case "pricing-scout": body = formatPricingScout(output); break;
     case "channel-scout": body = formatChannelScout(output); break;
     case "synthesis": body = formatSynthesis(output); break;
   }
-  return [`## ${title}`, summary ? `\n> ${summary}\n` : "", body].join("\n");
+  return [
+    `## ${title}`,
+    hasMockProvenance ? "_Illustrative output from a mock or fallback run._" : "",
+    summary ? `> ${summary}` : "",
+    body,
+  ].filter(Boolean).join("\n\n");
 }
 
 export interface MarkdownExportOptions {
@@ -259,10 +275,40 @@ export interface MarkdownExportOptions {
   };
 }
 
+export function markdownFromResearchExport(report: ResearchExport): string {
+  return renderReport({
+    sessionId: report.session.id,
+    query: report.session.query,
+    keywords: report.session.keywords,
+    outputs: report.outputs,
+    generatedAt: new Date(report.exportedAt),
+    personalNotes: report.notes,
+  }, report);
+}
+
 export function generateMarkdownReport(opts: MarkdownExportOptions): string {
+  return renderReport(opts);
+}
+
+export function formatEvidenceScope(validation?: ValidationLedger): string {
+  let scope = "This report has no recorded verification status.";
+  if (validation?.version === 2) {
+    const { protocol, semanticValidation } = validation;
+    scope = `Deep claim review: ${semanticValidation.status} (${protocol.executedPasses}/3 passes). Factual accuracy remains unestablished.`;
+  } else if (validation?.version === 1) {
+    scope = "Only structural checks ran. Claim support and factual accuracy were not assessed.";
+  }
+  return [
+    "## Reading the evidence",
+    "The agents supply estimates and interpretations. Reported sources identify the citations attached to each item and the excerpts available to inspect.",
+    scope,
+  ].join("\n\n");
+}
+
+function renderReport(opts: MarkdownExportOptions, report?: ResearchExport): string {
   const { sessionId, query, keywords, outputs, includeTableOfContents = true, personalNotes } = opts;
   const generatedAt = (opts.generatedAt ?? new Date()).toISOString();
-  const completedAgents = AGENT_ORDER.filter((id) => outputs[id] !== null);
+  const sections = AGENT_ORDER.filter(id => outputs[id]);
 
   const lines: string[] = [];
   lines.push(`# Market Research Report`);
@@ -270,7 +316,7 @@ export function generateMarkdownReport(opts: MarkdownExportOptions): string {
   lines.push(`**Generated by** LaunchLens Research Studio  `);
   lines.push(`**Generated at** ${generatedAt}  `);
   lines.push(`**Session ID** \`${sessionId}\`  `);
-  lines.push(`**Agents completed** ${completedAgents.length}/6`);
+  lines.push(`**Agents completed** ${report?.meta.completedAgents.length ?? sections.length}/6`);
   lines.push(``);
   lines.push(`## Research Brief`);
   lines.push(``);
@@ -279,6 +325,8 @@ export function generateMarkdownReport(opts: MarkdownExportOptions): string {
     lines.push(``);
     lines.push(`**Keywords:** ${keywords.map((k) => `\`${k}\``).join(", ")}`);
   }
+  lines.push("");
+  lines.push(formatEvidenceScope(report?.validation));
   lines.push(``);
   lines.push(`---`);
   lines.push(``);
@@ -286,7 +334,7 @@ export function generateMarkdownReport(opts: MarkdownExportOptions): string {
   if (includeTableOfContents) {
     lines.push(`## Table of Contents`);
     lines.push(``);
-    for (const id of completedAgents) {
+    for (const id of sections) {
       lines.push(`- [${AGENT_TITLE[id]}](#${AGENT_TITLE[id].toLowerCase().replace(/\s+/g, "-")})`);
     }
     lines.push(``);
@@ -321,10 +369,10 @@ export function generateMarkdownReport(opts: MarkdownExportOptions): string {
     lines.push(``);
   }
 
-  for (const id of completedAgents) {
+  for (const id of sections) {
     const output = outputs[id];
     if (!output) continue;
-    lines.push(formatAgent(id, output));
+    lines.push(formatAgentMarkdown(output, report?.validation, report?.session.agentStatuses[id]?.degraded));
     lines.push(``);
     lines.push(`---`);
     lines.push(``);
@@ -335,7 +383,6 @@ export function generateMarkdownReport(opts: MarkdownExportOptions): string {
   lines.push(``);
   lines.push(`- **Import into LaunchLens AI:** Use the "Copy LaunchLens brief" button, then paste it into launchlens-ai's GTM strategy generator.`);
   lines.push("- **Share with team:** Export as Markdown (.md) for Notion / GitHub / Slack, or JSON for downstream tooling.");
-  lines.push(`- **Verify claims:** Every claim is backed by citations. Click through to sources to confirm before major decisions.`);
   lines.push(``);
   lines.push(`_This report was generated by AI agents. Always validate high-stakes assumptions with primary research._`);
 

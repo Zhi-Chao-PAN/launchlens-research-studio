@@ -159,27 +159,49 @@ export function extractDecisionCriticalClaims(
       if (claims.length >= maxClaims) break;
       const candidate = candidates[candidateIndex];
       if (!candidate) continue;
-      const text = boundedText(candidate.text, DEEP_VALIDATION_LIMITS.maxClaimTextLength);
-      if (!text) continue;
+      const identity = claimIdentity(candidate);
+      if (!identity.text) continue;
       const sourceIds = uniqueStrings(candidate.sourceIds)
         .filter((sourceId) => allowedSourceIds.has(sourceId))
         .slice(0, DEEP_VALIDATION_LIMITS.maxSourcesPerResult);
-      const identity = `${candidate.agentId}\n${candidate.fieldPath}`;
       claims.push({
-        id: `claim_${stableHash(identity)}`,
+        ...identity,
         agentId: candidate.agentId,
         fieldPath: candidate.fieldPath,
-        text,
         kind: candidate.kind,
         criticality: candidate.criticality,
         sourceIds,
-        valueHash: `value_${stableHash(text)}`,
       });
     }
     if (claims.length >= maxClaims) break;
   }
 
   return dedupeBy(claims, (claim) => claim.id);
+}
+
+function claimIdentity(candidate: ClaimCandidate): Pick<ResearchClaim, "id" | "text" | "valueHash"> {
+  const text = boundedText(candidate.text, DEEP_VALIDATION_LIMITS.maxClaimTextLength);
+  return {
+    id: `claim_${stableHash(`${candidate.agentId}\n${candidate.fieldPath}`)}`,
+    text,
+    valueHash: `value_${stableHash(text)}`,
+  };
+}
+
+/** A restored report can contain output newer than its saved review. */
+export function findCurrentReviewClaim(
+  output: AgentOutput,
+  fieldPath: string,
+  claims: readonly ResearchClaim[],
+): ResearchClaim | undefined {
+  const claim = claims.find((item) => item.agentId === output.agent && item.fieldPath === fieldPath);
+  if (!claim) return;
+  const candidate = claimCandidatesForOutput(output).find((item) => item.fieldPath === fieldPath);
+  if (!candidate) return;
+  const current = claimIdentity(candidate);
+  if (claim.id === current.id && claim.text === current.text && claim.valueHash === current.valueHash) {
+    return claim;
+  }
 }
 
 /** Collects the only persisted source IDs review results may reference. */

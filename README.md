@@ -2,7 +2,7 @@
 
 > Multi-agent market intelligence workspace — companion project to [launchlens-ai](https://github.com/Zhi-Chao-PAN/launchlens-ai)
 
-Input a product idea → 6 specialized AI agents research in parallel → structured market intelligence report, exportable and importable into launchlens-ai.
+Five agents research a product idea in parallel. A sixth agent synthesizes the findings. Export their findings as a full report or send a separate five-field brief to launchlens-ai.
 
 [🚀 Quick Start](#-quick-start) · [🧠 The Agents](#-the-agents) · [📦 Exports](#-exports) · [🎨 Features](#-features) · [🏗 Architecture](#-architecture) · [🧪 Testing](#-testing) · [🤝 Contributing](CONTRIBUTING.md)
 
@@ -67,6 +67,9 @@ Enter a product idea (or click an example), hit **Start Research**, and watch 6 
 | `npm run start` | Start production server |
 | `npm run lint` | Run ESLint |
 | `npm test` | Run unit tests (Vitest) |
+| `npm run test:report-export` | Check offline JSON and Markdown exports, including both copy and download |
+| `npm run test:history-export` | Check historical JSON and Markdown downloads, Markdown copy and mixed batches with local synthetic records |
+| `npm run test:citation-passages` | Reproduce same-page citations with different excerpts in Studio and historical JSON |
 | `npm run test:watch` | Watch mode for tests |
 | `npm run test:coverage` | Run tests with coverage |
 | `npm run test:ui` | Open Vitest UI in browser |
@@ -92,14 +95,41 @@ See [`AGENTS.md`](./AGENTS.md) for detailed agent specifications and output sche
 
 Every report can be exported in multiple formats:
 
-- **Markdown** (`.md`) — Full report with TOC, citations, and confidence badges
-- **JSON** (`.json`) — Versioned schema (v1.0.0) with metadata, citation stats, and full structured data
+- **Markdown** (`.md`) — In the Studio, each market estimate, competitor and pain point lists its reported sources by title, ID and number in that section’s bibliography. The bibliography includes the recorded excerpts. Uncited items and unresolved IDs are marked. Where a Deep review exists, the full report shows the specific claim reviewed and the evidence for its finding or adjudication.
+- **JSON** (`.json`) — The Studio's **Download JSON** and **Copy JSON** actions export the same report format (v1.2.0). The top-level `citations` bibliography and its count use distinct citation IDs. An ID can describe a page that several agents quoted differently. Its single `snippet` is empty when the saved excerpts disagree.
 - **CSV** (`.csv`) — Per-domain spreadsheets: market, competitors, pain points, pricing, channels
 - **LaunchLens brief** (`.json`) — Structured five-field brief (`idea` / `audience` / `market` / `tone` / `constraints`) derived deterministically from agent outputs, ready to import into launchlens-ai. Available via the **Export LaunchLens brief** button and `GET /api/research/[sessionId]/brief`.
 - **Send to LaunchLens AI** (R231) — One-click handoff to [launchlens-ai](https://launchlens-ai-two.vercel.app). Opens launchlens-ai in a new tab with the brief embedded in the URL hash; the launchlens-ai side detects it and pre-fills the brief builder. The local report stays open. URL domain configurable via `NEXT_PUBLIC_LAUNCHLENS_AI_URL`. The `.json` download remains as an offline fallback.
 - **Clipboard** — Copy Markdown, JSON, or a launchlens-ai-compatible brief
 
+Studio omits personal notes by default. Select the checkbox in Export & Actions to include notes, tags, rating and activity in a single Markdown or JSON report copy or download.
+
 Each report section also has its own **"Copy section"** button for sharing individual agent findings.
+
+Historical Markdown uses the agent outputs and verification results saved with each run. Older summary-only records keep their original findings and list any saved references separately. If a selected report cannot be read, the batch includes its browser history entry and counts it as unavailable. Exporting uses the stored records without fetching cited pages.
+
+Historical **Download JSON** keeps the original summary fields and millisecond timestamps. In `historyExport` version 1, `scope` is `full_dossier` for six saved agent outputs, `partial_dossier` for fewer, `summary_only` for a legacy saved result, or `record_only` for a row without a dossier or result. An unsupported archive is preserved as `unrecognized_dossier`. The separate `validationRecord` field identifies a stored structural or Deep ledger, an absent ledger (`not_recorded`), or an unrecognized format.
+
+To inspect an estimate, match an ID from `dossier.agents["market-sizer"].output.marketSize.sources` to that output’s `citations`. When present, `dossier.evidence` describes retrieval and `dossier.validation` records which checks ran. For Deep reviews, match the claim ID and value hash to the finding, then resolve its source IDs in `reviewSources`.
+
+**Finding the passage for an item.** Studio JSON and history downloads with a recognized dossier include `citationIndex`. Find the item by its agent and output-relative path, for example `competitor-analyst` and `/competitors/0`. For each reference with status `recorded`, read `citationIndex.passages[i]` for its `passageIndexes`. The same URL and excerpt are stored once with all their agent and citation ID pairs. Different excerpts on that URL have separate entries. Bibliography-level passage indexes can include excerpts from several agents.
+
+An empty item reference list is labelled `uncited` if the output explicitly stored an empty list. The index also distinguishes a missing excerpt, an unresolved ID and an ambiguous reference. These links describe what an agent cited. Consult the verification ledger to see what was reviewed. For older files without an index, match the ID within **that agent's own** output citations. A legacy summary may contain only an unassigned source list.
+
+In a Studio JSON report, `outputs` contains the agents' estimates and conclusions. Where recorded, `evidence` describes the retrieval behind each agent and `validation.provenance` identifies mock or degraded outputs. Standard records structural checks and marks claim verification as `not_run`. Deep records the review status for individual claims; resolve supporting and contradicting source IDs within `validation.reviewSources`. A Deep support review leaves factual accuracy `not_established`. Older sessions can omit either ledger.
+
+### Reading exported reports
+
+The following checks used synthetic v1.1.0 and v1.2.0 reports in which two agents cited different passages under the same ID and URL. Studio's Markdown copy and download actions read the report object in memory. The repository has no full-report file importer.
+
+| Local reader and input | v1.1.0 | v1.2.0 |
+| --- | --- | --- |
+| Markdown formatter, full report JSON | Each agent's section quotes its own passage, even though the top-level entry shows the first passage. | Same Markdown. An empty top-level `snippet` is valid. |
+| Markdown formatter, item references | Identical local records resolve to the first matching bibliography entry. Missing reference lists are marked as unrecorded, and saved empty lists as uncited. | Same. An ID with conflicting local passages stays ambiguous in both formats. |
+| `extractCitations`, rendered Markdown | Extracts the title and URL of each numbered link. Its return type has no excerpt or claim field. | Same link list. This helper is used in tests. |
+| Templates page and backup importer, full report JSON | Both reject the file. The templates page accepts a template array and the backup validator accepts a DataPackage. | Same result, including when the top-level snippet is empty. |
+
+Run `npm run test:report-export` for JSON-to-Markdown, clipboard and download checks, and `npm run test:citation-passages` for archived and current passage resolution.
 
 ---
 

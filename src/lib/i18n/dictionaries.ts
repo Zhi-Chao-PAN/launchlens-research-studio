@@ -314,6 +314,7 @@ export type DictionaryKey =
   | "history.emptyDesc"
   | "history.errorTitle"
   | "history.exportSelected"
+  | "history.exportDownloadFailed"
   | "history.exportSuccess"
   | "history.exportSuccessPartial"
   | "history.filterAll"
@@ -1125,6 +1126,7 @@ const en: Dict = {
   "history.selectAll": "Select all",
   "history.clearSelection": "Exit selection",
   "history.exportSelected": "Export Markdown",
+  "history.exportDownloadFailed": "Could not download the Markdown export. Please try again.",
   "history.deleteSelected": "Delete",
   "history.confirmDelete": "Delete selected research?",
   "history.confirmDeleteBody": "This will permanently delete {count} selected run(s) from history.",
@@ -1939,6 +1941,7 @@ const zhCN: Dict = {
   "history.selectAll": "全选",
   "history.clearSelection": "退出选择",
   "history.exportSelected": "导出 Markdown",
+  "history.exportDownloadFailed": "无法下载 Markdown 报告，请重试。",
   "history.deleteSelected": "删除",
   "history.confirmDelete": "删除选中的调研？",
   "history.confirmDeleteBody": "这将从历史记录中永久删除 {count} 条选中的记录。",
@@ -2753,6 +2756,7 @@ const ja: Dict = {
   "history.selectAll": "すべて選択",
   "history.clearSelection": "選択を終了",
   "history.exportSelected": "Markdown でエクスポート",
+  "history.exportDownloadFailed": "Markdown レポートをダウンロードできませんでした。もう一度お試しください。",
   "history.deleteSelected": "削除",
   "history.confirmDelete": "選択した調査を削除しますか？",
   "history.confirmDeleteBody": "選択した {count} 件の実行履歴が完全に削除されます。",
@@ -3568,6 +3572,7 @@ const ko: Dict = {
   "history.selectAll": "전체 선택",
   "history.clearSelection": "선택 종료",
   "history.exportSelected": "Markdown으로 내보내기",
+  "history.exportDownloadFailed": "Markdown 보고서를 다운로드하지 못했습니다. 다시 시도해 주세요.",
   "history.deleteSelected": "삭제",
   "history.confirmDelete": "선택한 리서치를 삭제하시겠습니까?",
   "history.confirmDeleteBody": "선택한 {count}개의 실행 기록이 영구적으로 삭제됩니다.",

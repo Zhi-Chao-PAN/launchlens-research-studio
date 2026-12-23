@@ -6,7 +6,10 @@ import { use, useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 
-import type { SynthesisOutput, Source, KeyInsight, Opportunity, Risk } from "@/lib/research/synthesis-parser";
+import type { SynthesisOutput } from "@/lib/research/synthesis-parser";
+import { historicalReportMarkdown } from "@/lib/export/history-markdown";
+import { buildHistoricalJsonExport } from "@/lib/export/history-json";
+import { useToast } from "@/components/toast/ToastContext";
 import { isRunStarred, toggleStar } from "@/lib/research/starred";
 import { listTemplates, createTemplate } from "@/lib/research/templates";
 import { DetailHeaderSkeleton, CardSkeleton } from "@/components/skeleton/Skeleton";
@@ -23,8 +26,7 @@ import {
 import { CollapsibleSectionTitle } from "@/components/report/primitives/CollapsibleSectionTitle";
 import { SafeExternalLink } from "@/components/report/primitives/SafeExternalLink";
 import { ShareButton } from "@/components/report/ShareButton";
-import type { ResearchModeId } from "@/lib/research/research-modes";
-import type { ResearchDossier } from "@/lib/research/storage";
+import type { ResearchRun } from "@/lib/research/storage";
 import dynamic from "next/dynamic";
 
 // R220: split the 1500-line detail page. Heavy visual primitives
@@ -44,22 +46,6 @@ const KeywordCloud = dynamic(
   () => import("@/components/report/primitives/KeywordCloud").then((m) => m.KeywordCloud),
   { ssr: false, loading: () => <div className="keyword-cloud-skeleton" /> },
 );
-
-interface ResearchRun {
-  id: string;
-  query: string;
-  keywords: string[];
-  mode?: ResearchModeId;
-  result: string;
-  sources?: Source[];
-  provider: string;
-  model: string;
-  createdAt: number;
-  durationMs: number;
-  status: "completed" | "failed" | "cancelled";
-  error?: string;
-  dossier?: ResearchDossier;
-}
 
 type OutputProfile = "idea" | "founder" | "analyst";
 type ExplanationKey =
@@ -336,12 +322,35 @@ function computeSourceCitationMap(
 // dynamic-imported above.
 
 
+async function copyReportText(text: string): Promise<void> {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // Some browsers allow a selected-text copy even when clipboard access is denied.
+    }
+  }
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.readOnly = true;
+  textarea.style.position = "fixed";
+  textarea.style.opacity = "0";
+  try {
+    document.body.appendChild(textarea);
+    textarea.select();
+    if (!document.execCommand("copy")) throw new Error("Copy failed");
+  } finally {
+    textarea.remove();
+  }
+}
+
 export default function ResearchDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: queryId } = use(params);
   const [run, setRun] = useState<ResearchRun | null>(null);
   const [synthesis, setSynthesis] = useState<SynthesisOutput | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ status?: number; detail?: string } | null>(null);
   const [showRaw, setShowRaw] = useState(false);
   const [outputProfile, setOutputProfile] = useState<OutputProfile>("founder");
   const [activeExplanationKey, setActiveExplanationKey] = useState<ExplanationKey>("output-profile");
@@ -359,21 +368,16 @@ export default function ResearchDetailPage({ params }: { params: Promise<{ id: s
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [compareCount, setCompareCount] = useState(0);
   const exportMenuRef = useRef<HTMLDivElement>(null);
-  const [copySuccess, setCopySuccess] = useState<string | null>(null);
+  const { showToast } = useToast();
   const router = useRouter();
   const { t } = useLocale();
   const [isRunning, setIsRunning] = useState(false);
-
-  const showToast = useCallback((msg: string) => {
-    setCopySuccess(msg);
-    setTimeout(() => setCopySuccess(null), 2000);
-  }, []);
 
   const activeOutputProfile = OUTPUT_PROFILES.find((profile) => profile.id === outputProfile) ?? OUTPUT_PROFILES[1];
   const activeExplanation = EXPLANATION_COPY[activeExplanationKey];
   const isIdeaProfile = outputProfile === "idea";
   const isAnalystProfile = outputProfile === "analyst";
-  const canDistributeReport = run?.status === "completed";
+  const canDistributeReport = run?.id === queryId && run.status === "completed";
 
   // Handle add to compare
   const handleAddToCompare = useCallback(() => {
@@ -392,30 +396,40 @@ export default function ResearchDetailPage({ params }: { params: Promise<{ id: s
 
   const { registerCommands } = useCommandPalette();
 
-async function loadRun() {
-    try {
-      const res = await fetch(`/api/research/runs/${queryId}`);
-      if (!res.ok) {
-        if (res.status === 404) {
-          throw new Error("Research run not found. It may have expired or been deleted.");
-        }
-        throw new Error(`HTTP ${res.status}`);
-      }
-      const data = await res.json() as ResearchRun;
-      setRun(data);
-      setSynthesis(resolveHistoricalSynthesis(data.dossier, data.result));
-      setError(null);
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "Failed to load");
-    } finally {
-      setLoading(false);
-      // Check star status after load
-      setIsStarred(isRunStarred(queryId));
-    }
-  }
-
   useEffect(() => {
-    loadRun();
+    const controller = new AbortController();
+    async function loadRun() {
+      setLoading(true);
+      setError(null);
+      setRun(null);
+      setSynthesis(null);
+      try {
+        const res = await fetch(`/api/research/runs/${queryId}`, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (!res.ok) {
+          setError({ status: res.status });
+          return;
+        }
+        const data: ResearchRun = await res.json();
+        if (controller.signal.aborted) return;
+        if (!data || data.id !== queryId || typeof data.query !== "string") {
+          setError({});
+          return;
+        }
+        const summary = resolveHistoricalSynthesis(data.dossier, data.result);
+        setRun(data);
+        setSynthesis(summary);
+        setIsStarred(isRunStarred(queryId));
+      } catch (cause) {
+        if (!controller.signal.aborted) {
+          setError({ detail: cause instanceof Error ? cause.message : undefined });
+        }
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    }
+    void loadRun();
+    return () => controller.abort();
   }, [queryId]);
 
   useEffect(() => {
@@ -466,51 +480,59 @@ async function loadRun() {
   // Download file helper
   function downloadFile(data: string | Blob, filename: string, mimeType: string) {
     const blob = data instanceof Blob ? data : new Blob([data], { type: mimeType });
-    const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 100);
+    const url = URL.createObjectURL(blob);
+    try {
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 100);
+    } catch (cause) {
+      URL.revokeObjectURL(url);
+      throw cause;
+    } finally {
+      a.remove();
+    }
   }
 
-  const handleExport = useCallback(async (format: "md" | "json" | "txt" | "pdf") => {
-    if (!run || run.status !== "completed") return;
+  const handleExport = useCallback((format: "md" | "json" | "txt" | "pdf") => {
+    if (!run || !canDistributeReport) return;
+    try {
+      if (format === "pdf") {
+        window.print();
+        return;
+      }
 
-    if (format === "pdf") {
-      window.print();
+      let content = "";
+      let mimeType = "";
+
+      switch (format) {
+        case "md":
+          content = historicalReportMarkdown(run);
+          mimeType = "text/markdown";
+          break;
+        case "json":
+          content = JSON.stringify(buildHistoricalJsonExport(run, synthesis), null, 2);
+          mimeType = "application/json";
+          break;
+        case "txt":
+          content = buildPlainText(run, synthesis);
+          mimeType = "text/plain";
+          break;
+      }
+
+      const filename = generateFilename(format);
+      downloadFile(content, filename, mimeType);
+      showToast(t("report.exportedToast", { format: format.toUpperCase() }), "success");
+    } catch {
+      showToast(format === "md"
+        ? t("history.exportDownloadFailed")
+        : `${t("report.export")} ${format.toUpperCase()} · ${t("report.statusFailed")}`, "error");
+    } finally {
       setShowExportMenu(false);
-      return;
     }
-
-    let content = "";
-    let mimeType = "";
-
-    switch (format) {
-      case "md":
-        content = buildMarkdown(run, synthesis);
-        mimeType = "text/markdown";
-        break;
-      case "json":
-        const exportData = synthesis
-          ? { query: run.query, keywords: run?.keywords ?? [], synthesis, sources: run.sources, provider: run.provider, model: run.model, createdAt: run.createdAt, durationMs: run.durationMs }
-          : run;
-        content = JSON.stringify(exportData, null, 2);
-        mimeType = "application/json";
-        break;
-      case "txt":
-        content = buildPlainText(run, synthesis);
-        mimeType = "text/plain";
-        break;
-    }
-
-    const filename = generateFilename(format);
-    downloadFile(content, filename, mimeType);
-    setShowExportMenu(false);
-    showToast(t("report.exportedToast", { format: format.toUpperCase() }));
-  }, [run, showToast, synthesis, t]);
+  }, [run, canDistributeReport, showToast, synthesis, t]);
 
   function buildPlainText(r: ResearchRun, s: SynthesisOutput | null): string {
     const lines: string[] = [];
@@ -599,130 +621,6 @@ async function loadRun() {
     return lines.join("\n");
   }
 
-  function buildMarkdown(r: ResearchRun, s: SynthesisOutput | null): string {
-    const lines: string[] = [];
-    const date = formatTime(r.createdAt);
-    const duration = formatDuration(r.durationMs);
-
-    // Header
-    lines.push("# " + r.query);
-    lines.push("");
-    lines.push("> **Generated by LaunchLens Research Studio**");
-    lines.push("> ");
-    lines.push("> - **Model:** " + r.provider + " / " + r.model);
-    lines.push("> - **Date:** " + date);
-    lines.push("> - **Duration:** " + duration);
-    if (r.status) {
-      lines.push("> - **Status:** " + r.status);
-    }
-    lines.push("");
-
-    // Keywords
-    if (r.keywords?.length) {
-      lines.push("## Keywords");
-      lines.push("");
-      lines.push(r.keywords.map((k) => `\`${k}\``).join(" "));
-      lines.push("");
-    }
-
-    if (s) {
-      // Scores as badges / table
-      lines.push("## Overview");
-      lines.push("");
-      lines.push("| Metric | Score |");
-      lines.push("|--------|-------|");
-      lines.push("| Opportunity Score | `" + s.opportunityScore + "/100` |");
-      lines.push("| Risk Score | `" + s.riskScore + "/100` |");
-      lines.push("");
-
-      // Executive Summary
-      lines.push("## Executive Summary");
-      lines.push("");
-      lines.push(s.execSummary);
-      lines.push("");
-
-      // Key Insights
-      if (s.keyInsights?.length) {
-        lines.push("## Key Insights (" + s.keyInsights.length + ")");
-        lines.push("");
-        s.keyInsights.forEach((insight, i) => {
-          const confEmoji = insight.confidence === "high" ? "\u{1F7E2}" : insight.confidence === "medium" ? "\u{1F7E1}" : "\u{1F534}";
-          lines.push("### " + (i + 1) + ". " + insight.insight);
-          lines.push("");
-          lines.push("> *Confidence: " + insight.confidence + "* " + confEmoji);
-          if (insight.supportingAgents?.length) {
-            lines.push("");
-            lines.push("*Agents: " + insight.supportingAgents.join(", ") + "*");
-          }
-          lines.push("");
-        });
-      }
-
-      // Opportunities
-      if (s.topThreeOpportunities?.length) {
-        lines.push("## Top Opportunities");
-        lines.push("");
-        s.topThreeOpportunities.forEach((opp, i) => {
-          lines.push("### " + (i + 1) + ". " + opp.title);
-          lines.push("");
-          lines.push(opp.description);
-          lines.push("");
-          lines.push("**Rationale:** " + opp.rationale);
-          lines.push("");
-        });
-      }
-
-      // Risks
-      if (s.topThreeRisks?.length) {
-        lines.push("## Top Risks");
-        lines.push("");
-        s.topThreeRisks.forEach((risk, i) => {
-          lines.push("### " + (i + 1) + ". " + risk.title);
-          lines.push("");
-          lines.push(risk.description);
-          lines.push("");
-          lines.push("**Mitigation:** " + risk.mitigation);
-          lines.push("");
-        });
-      }
-
-      // Recommended Next Step
-      if (s.recommendedNextStep) {
-        lines.push("## Recommended Next Step");
-        lines.push("");
-        lines.push(s.recommendedNextStep);
-        lines.push("");
-      }
-
-      // Sources
-      if (s.citations?.length) {
-        lines.push("## Sources (" + s.citations.length + ")");
-        lines.push("");
-        s.citations.forEach((c, i) => {
-          lines.push((i + 1) + ". **[" + c.title + "](" + c.url + ")**");
-          if (c.snippet) {
-            lines.push("   ");
-            lines.push("   > " + c.snippet.slice(0, 200) + (c.snippet.length > 200 ? "..." : ""));
-          }
-        });
-        lines.push("");
-      }
-    } else {
-      // Plain result
-      lines.push("## Result");
-      lines.push("");
-      lines.push(r.result || "*No result*");
-      lines.push("");
-    }
-
-    // Footer
-    lines.push("---");
-    lines.push("");
-    lines.push("*Generated by LaunchLens Research Studio*");
-
-    return lines.join("\n");
-  }
-
   const handleToggleStar = useCallback(() => {
     const newState = toggleStar(queryId);
     setIsStarred(newState);
@@ -747,21 +645,14 @@ async function loadRun() {
   }, [run]);
 
   const handleCopyMarkdown = useCallback(async () => {
-    if (!run || run.status !== "completed") return;
-    const md = buildMarkdown(run, synthesis);
+    if (!run || !canDistributeReport) return;
     try {
-      await navigator.clipboard.writeText(md);
-      showToast(t("report.reportCopied"));
+      await copyReportText(historicalReportMarkdown(run));
+      showToast(t("report.reportCopied"), "success");
     } catch {
-      const textarea = document.createElement("textarea");
-      textarea.value = md;
-      document.body.appendChild(textarea);
-      textarea.select();
-      document.execCommand("copy");
-      document.body.removeChild(textarea);
-      showToast(t("report.reportCopied"));
+      showToast(t("report.shareFailed"), "error");
     }
-  }, [run, synthesis, showToast, t]);
+  }, [run, canDistributeReport, showToast, t]);
 
   const confirmSaveAsTemplate = useCallback(() => {
     if (!run || !templateName.trim()) return;
@@ -1076,7 +967,7 @@ async function loadRun() {
     return () => window.removeEventListener("keydown", handleKey);
   }, [tocItems, activeSection, scrollToSection]);
 
-  if (loading) {
+  if (loading || (run && run.id !== queryId)) {
     return (
       <div className="research-detail">
         <div className="research-detail-inner">
@@ -1097,20 +988,16 @@ async function loadRun() {
     );
   }
 
-  if (error && !run) {
+  if (error) {
+    const notFound = error.status === 404;
     return (
       <div className="research-detail">
         <div className="research-detail-inner">
           <ActionableError
-            variant="info"
-            role="status"
-            title={t("errors.notFoundTitle")}
-            detail={
-              <>
-                <p>{error}</p>
-                <p className="mt-1 opacity-90">{t("errors.notFoundHint")}</p>
-              </>
-            }
+            variant={notFound ? "info" : "error"}
+            role={notFound ? "status" : "alert"}
+            title={t(notFound ? "errors.notFoundTitle" : "report.failedToLoad")}
+            detail={notFound ? t("errors.notFoundHint") : error.detail ?? (error.status && `HTTP ${error.status}`)}
             actions={[
               { label: t("common.backToHistory"), onClick: () => router.push("/history") },
               { label: t("common.backToStudio"), onClick: () => router.push("/"), variant: "secondary" },
@@ -1238,7 +1125,7 @@ async function loadRun() {
               </>
             )}
           </div>
-          {run?.keywords.length ? (
+          {run?.keywords?.length ? (
             <div className="research-keywords">
               {run.keywords.map((kw) => (
                 <span key={kw} className="research-keyword">{kw}</span>
@@ -1716,13 +1603,6 @@ async function loadRun() {
         )}
       </main>
       </div>
-
-      {/* Toast notification */}
-      {copySuccess && (
-        <div className="research-toast">
-          ✓ {copySuccess}
-        </div>
-      )}
 
       {/* Save as template dialog */}
       {showTemplateDialog && (

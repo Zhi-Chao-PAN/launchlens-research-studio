@@ -10,6 +10,7 @@ import {
 } from "@/lib/research/use-research-studio";
 import { useResearchHistory } from "@/lib/research/history";
 import { useSessionBridge } from "@/lib/research/use-session-bridge";
+import type { AgentState, ResearchSession } from "@/lib/schema/research-schema";
 import type { CachedSession } from "@/lib/research/session-cache";
 import { TrialGuide } from "@/components/studio/TrialGuide";
 import { QueryInput } from "@/components/studio/QueryInput";
@@ -158,8 +159,6 @@ export default function Home() {
   } | null>(null);
   const [suggestions, setSuggestions] = useState<any[]>([]);
 
-  // Bridge: persist on completion, detect share links, restore from cache
-  // Build a ResearchSession-shaped object for the bridge.
   // Rebuild the session-level citation list from per-agent outputs so local
   // dossier snapshots preserve an accurate source count after server expiry.
   const bridgeCitations = Array.from(
@@ -177,41 +176,32 @@ export default function Home() {
         : state.status === "idle"
           ? null
           : state.status;
-  const bridge = useSessionBridge(
-    hasSession && bridgeStatus
-      ? {
-          id: state.sessionId || "",
-          query: state.query,
-          keywords: state.keywords,
-          mode: state.mode,
-          createdAt: state.createdAt ?? state.updatedAt ?? "1970-01-01T00:00:00.000Z",
-          updatedAt: state.updatedAt ?? state.createdAt ?? "1970-01-01T00:00:00.000Z",
-          status: bridgeStatus,
-          agents: Object.fromEntries(
-            allAgentIds.map((id) => [
+  const reportSession: ResearchSession | null = state.sessionId && bridgeStatus
+    ? {
+        id: state.sessionId,
+        query: state.query,
+        keywords: state.keywords,
+        mode: state.mode,
+        createdAt: state.createdAt ?? "",
+        updatedAt: state.updatedAt ?? "",
+        status: bridgeStatus,
+        agents: Object.fromEntries<AgentState>(
+          allAgentIds.map((id) => [
+            id,
+            {
+              ...state.agents[id],
               id,
-              {
-                id,
-                status: state.agents[id].status as any,
-                progress: state.agents[id].progress,
-                currentStep: state.agents[id].currentStep,
-                hasOutput: !!state.agentOutputs[id],
-                output: state.agentOutputs[id] || undefined,
-                ...(state.agents[id].degraded
-                  ? {
-                      degraded: true,
-                      degradedReason: state.agents[id].degradedReason,
-                    }
-                  : {}),
-              },
-            ]),
-          ) as any,
-          citations: bridgeCitations,
-          ...(state.evidence ? { evidence: state.evidence } : {}),
-          ...(state.validation ? { validation: state.validation } : {}),
-        }
-      : null,
-  );
+              status: state.agents[id].status as AgentState["status"],
+              output: state.agentOutputs[id] ?? undefined,
+            },
+          ]),
+        ) as ResearchSession["agents"],
+        citations: bridgeCitations,
+        ...(state.evidence ? { evidence: state.evidence } : {}),
+        ...(state.validation ? { validation: state.validation } : {}),
+      }
+    : null;
+  const bridge = useSessionBridge(reportSession);
 
   // Templates and historical reports use two generations of query-string
   // keys. Accept both so every existing "use template" / "rerun" path
@@ -805,15 +795,8 @@ export default function Home() {
                 </div>
               </section>
 
-              {state.status === "completed" && state.sessionId && (
-                <ExportActions
-                  sessionId={state.sessionId}
-                  query={state.query}
-                  keywords={state.keywords}
-                  outputs={state.agentOutputs}
-                  mode={state.mode}
-                  validation={state.validation ?? undefined}
-                />
+              {reportSession?.status === "completed" && (
+                <ExportActions key={reportSession.id} session={reportSession} />
               )}
 
               {history.length > 0 && !isRunning && (

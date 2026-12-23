@@ -1,6 +1,8 @@
 ﻿import { describe, it, expect } from "vitest";
-import { generateMarkdownReport, generateBriefOnly } from "@/lib/export/markdown-formatter";
-import type { AgentId, AgentOutput } from "@/lib/schema/research-schema";
+import { buildResearchExport } from "@/lib/export/json-formatter";
+import { generateMarkdownReport, generateBriefOnly, markdownFromResearchExport } from "@/lib/export/markdown-formatter";
+import type { AgentId, AgentOutput, ResearchSession } from "@/lib/schema/research-schema";
+import { passageFixture } from "@/test/citation-passages.fixture";
 
 const mockOutputs: Record<AgentId, AgentOutput> = {
   "market-sizer": {
@@ -152,7 +154,104 @@ const emptyOutputs: Record<AgentId, AgentOutput | null> = {
   synthesis: null,
 };
 
+// Both wire formats retain the original per-agent catalogs. The 1.1 root list
+// kept the first row for each ID, before passageIndexes and citationIndex existed.
+function renderPassageFixture(session: ResearchSession, version: "1.1.0" | "1.2.0") {
+  const report = buildResearchExport(session);
+  if (version === "1.1.0") {
+    report.schemaVersion = version;
+    delete report.citationIndex;
+    report.citations = [
+      report.outputs["market-sizer"]!.citations[0],
+      report.outputs["competitor-analyst"]!.citations[0],
+    ];
+  }
+  const wire = JSON.parse(JSON.stringify(report));
+  return markdownFromResearchExport(wire);
+}
+
+function agentSection(markdown: string, title: string) {
+  const section = markdown.split("\n## ").find(part => part.startsWith(title + "\n"));
+  if (!section) throw new Error("Missing Markdown section " + title);
+  return section;
+}
+
+function reportedSources(section: string) {
+  return section.split("\n").filter(line => line.startsWith("**Reported sources:**"));
+}
+
+describe("markdownFromResearchExport", () => {
+  it.each(["1.1.0", "1.2.0"] as const)("links distinct agents to their own excerpt after a %s JSON round trip", version => {
+    const { session, commonId, inventory, feedback } = passageFixture();
+    const painCatalog = session.agents["pain-detective"].output!.citations;
+    painCatalog.push({ ...painCatalog[0], snippet: "  " + feedback + "\n" });
+
+    const markdown = renderPassageFixture(session, version);
+    const market = agentSection(markdown, "Market Sizer");
+    const pain = agentSection(markdown, "Pain Detective");
+    for (const [section, expected, other] of [[market, inventory, feedback], [pain, feedback, inventory]]) {
+      const [reference] = reportedSources(section);
+      expect(reference).toContain("Source 1 · Tool library pilot");
+      expect(reference).toContain(commonId);
+      expect(section).toContain("[Tool library pilot](https://example.com/tool-library/pilot)");
+      expect(section).toContain(expected);
+      expect(section).not.toContain(other);
+    }
+  });
+
+  it.each([
+    { snippet: "Pickups happened on a different day." },
+    { url: "https://example.com/tool-library/pilot#another-location" },
+  ])("keeps a reused local ID ambiguous when the excerpt or exact locator differs: %j", change => {
+    const { session, commonId } = passageFixture();
+    const painCatalog = session.agents["pain-detective"].output!.citations;
+    painCatalog.push({ ...painCatalog[0], ...change });
+    const pain = agentSection(renderPassageFixture(session, "1.2.0"), "Pain Detective");
+    expect(reportedSources(pain)).toEqual([expect.stringContaining("Ambiguous ID `" + commonId + "`")]);
+  });
+
+  it("distinguishes an absent legacy references field from an explicitly empty list", () => {
+    const { session } = passageFixture();
+    const output = session.agents["competitor-analyst"].output;
+    if (output?.agent !== "competitor-analyst") throw new Error("Missing competitor fixture");
+    Reflect.deleteProperty(output.competitors[0], "citations");
+    expect(output.competitors[1].citations).toEqual([]);
+    const competitors = agentSection(renderPassageFixture(session, "1.1.0"), "Competitor Analyst");
+    expect(reportedSources(competitors)).toEqual([
+      "**Reported sources:** Item-level references were not recorded.",
+      "**Reported sources:** No source cited for this item.",
+    ]);
+  });
+});
+
 describe("generateMarkdownReport", () => {
+  it("keeps ambiguous IDs unresolved and preserves the exact locator for a source without an excerpt", () => {
+    const output = mockOutputs["market-sizer"];
+    if (output.agent !== "market-sizer") throw new Error("Missing market fixture");
+    const source = output.citations[0];
+    const md = generateMarkdownReport({
+      sessionId: "legacy", query: "Offline tool survey", keywords: [],
+      outputs: {
+        ...emptyOutputs,
+        "market-sizer": {
+          ...output,
+          marketSize: { ...output.marketSize, sources: ["dup", "table"] },
+          citations: [
+            { ...source, id: "dup", title: "Series A" },
+            { ...source, id: "dup", title: "Series B", url: "https://example.org/series-b" },
+            { ...source, id: "table", title: "Survey table", url: "https://example.org/survey#page=4", snippet: "" },
+          ],
+        },
+      },
+    });
+    const references = md.split("**Reported sources:**")[1].split("\n")[0];
+    expect(references).toContain("Ambiguous ID `dup`");
+    expect(references).not.toContain("Series");
+    expect(references).toContain("Survey table (`table`) — no excerpt recorded");
+    expect(md).toContain("[Survey table](https://example.org/survey#page=4)");
+    expect(md).toContain("Claim review unavailable.");
+  });
+
   it("includes the title, session id, and query", () => {
     const md = generateMarkdownReport({
       sessionId: "test-session-123",

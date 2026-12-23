@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { CSSProperties } from "react";
-import { generateMarkdownReport } from "@/lib/export/markdown-formatter";
+import { historicalReportMarkdown } from "@/lib/export/history-markdown";
+import { markdownText } from "@/lib/export/markdown-sources";
 import { bulkAddRunsToFolder, getFolders } from "@/lib/research/folders";
-import { useResearchHistory } from "@/lib/research/history";
-import { parseSynthesis } from "@/lib/research/synthesis-parser";
+import { useResearchHistory, type HistoryEntry } from "@/lib/research/history";
+import type { ResearchRun } from "@/lib/research/storage";
 import { getStarredRunIds } from "@/lib/research/starred";
 import { useLocale } from "@/lib/i18n/LocaleProvider";
 import {
@@ -16,7 +17,6 @@ import {
   getTagDetails,
   type RunTag,
 } from "@/lib/research/tags";
-import type { AgentId, AgentOutput } from "@/lib/schema/research-schema";
 import { useToast } from "@/components/toast/ToastContext";
 import { useConfirm } from "@/components/ui/useConfirm";
 import {
@@ -33,13 +33,6 @@ import {
 type HistoryRun = HistoryRunForView;
 
 type StatusFilter = "all" | Exclude<HistoryStatus, "running">;
-
-interface FullResearchRun {
-  id: string;
-  query: string;
-  keywords?: string[];
-  result?: string;
-}
 
 const PAGE_SIZE = 20;
 
@@ -239,88 +232,49 @@ export default function HistoryPage() {
     setBulkActionLoading(true);
 
     try {
-      const sections: string[] = [
+      const reports: string[] = [];
+      let failed = 0;
+
+      for (const entry of selectedRuns) {
+        let reason = "Unable to read the saved report.";
+        try {
+          const response = await fetch(`/api/research/runs/${entry.id}`, { cache: "no-store" });
+          if (response.ok) {
+            const run: ResearchRun = await response.json();
+            if (run?.id === entry.id && typeof run.query === "string") {
+              reports.push(historicalReportMarkdown(run));
+              continue;
+            }
+          } else {
+            reason = `Unable to fetch the saved report. HTTP ${response.status}.`;
+          }
+        } catch {
+          // Network errors and malformed responses leave this index entry unavailable.
+        }
+        failed++;
+        const local = localHistory.find(item => item.id === entry.id);
+        reports.push(unavailableReport(entry, reason, local));
+      }
+
+      const succeeded = reports.length - failed;
+      const header = [
         "# Bulk Research Export",
         "",
         `**Generated at:** ${new Date().toISOString()}  `,
-        `**Runs included:** ${selectedRuns.length}`,
-        "",
-        "---",
-        "",
-      ];
-
-      let succeeded = 0;
-      let failed = 0;
-
-      for (const summaryRun of selectedRuns) {
-        try {
-          const response = await fetch(`/api/research/runs/${summaryRun.id}`, {
-            cache: "no-store",
-          });
-
-          if (!response.ok) {
-            failed += 1;
-            sections.push(
-              `## Failed: ${summaryRun.query || summaryRun.id}`,
-              "",
-              `Unable to fetch the full report. HTTP ${response.status}.`,
-              "",
-              "---",
-              "",
-            );
-            continue;
-          }
-
-          const full = (await response.json()) as FullResearchRun;
-          const outputs: Record<AgentId, AgentOutput | null> = {
-            "market-sizer": null,
-            "competitor-analyst": null,
-            "pain-detective": null,
-            "pricing-scout": null,
-            "channel-scout": null,
-            synthesis: null,
-          };
-
-          if (typeof full.result === "string" && full.result.trim()) {
-            const parsed = parseSynthesis(full.result);
-            if (parsed) {
-              outputs.synthesis = parsed as unknown as AgentOutput;
-            }
-          }
-
-          sections.push(
-            generateMarkdownReport({
-              sessionId: full.id,
-              query: full.query,
-              keywords: full.keywords || [],
-              outputs,
-              includeTableOfContents: false,
-            }),
-            "",
-            "---",
-            "",
-          );
-          succeeded += 1;
-        } catch (exportError) {
-          failed += 1;
-          sections.push(
-            `## Failed: ${summaryRun.query || summaryRun.id}`,
-            "",
-            `Fetch failed: ${exportError instanceof Error ? exportError.message : String(exportError)}`,
-            "",
-            "---",
-            "",
-          );
-        }
-      }
-
-      downloadTextFile(`research-bulk-${Date.now()}.md`, sections.join("\n"), "text/markdown");
-
+        `**Reports exported:** ${succeeded} of ${selectedRuns.length}`,
+      ].join("\n");
+      downloadTextFile(
+        `research-bulk-${Date.now()}.md`,
+        [header, ...reports].join("\n\n---\n\n"),
+        "text/markdown;charset=utf-8",
+      );
       if (failed > 0) {
         showToast(t("history.exportSuccessPartial", { succeeded, failed }), "warning");
       } else {
         showToast(t("history.exportSuccess", { count: succeeded }), "success");
       }
+    } catch {
+      showToast(t("history.exportDownloadFailed"), "error");
     } finally {
       setBulkActionLoading(false);
     }
@@ -1002,6 +956,24 @@ function shortId(id: string): string {
   return `${id.slice(0, 8)}...${id.slice(-4)}`;
 }
 
+function unavailableReport(entry: HistoryRun, reason: string, local?: HistoryEntry): string {
+  const lines = [`## Report unavailable — ${markdownText(entry.query || entry.id)}`, reason];
+  if (local) {
+    lines.push(`**Browser history ID:** \`${local.id}\``);
+    if (typeof local.createdAt === "string" && Number.isFinite(Date.parse(local.createdAt))) {
+      lines.push(`**Browser-recorded date:** ${markdownText(local.createdAt)}`);
+    }
+    if (local.status && ["completed", "failed", "cancelled", "running"].includes(local.status)) {
+      lines.push(`**Browser-recorded status:** ${local.status}`);
+    }
+    if (Array.isArray(local.keywords)) {
+      const keywords = local.keywords.filter(word => typeof word === "string" && word.trim());
+      if (keywords.length) lines.push(`**Browser-recorded keywords:** ${keywords.map(markdownText).join(", ")}`);
+    }
+  }
+  return lines.join("\n\n");
+}
+
 function tagChipStyle(tag: RunTag): CSSProperties {
   const color = tag.color || "#6366f1";
   const isHex = /^#[0-9a-f]{6}$/i.test(color);
@@ -1014,12 +986,15 @@ function tagChipStyle(tag: RunTag): CSSProperties {
 
 function downloadTextFile(filename: string, content: string, type: string) {
   const blob = new Blob([content], { type });
-  const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
+  const url = URL.createObjectURL(blob);
+  try {
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+  } finally {
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  }
 }

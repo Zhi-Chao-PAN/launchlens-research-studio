@@ -12,6 +12,7 @@ import type {
   ChannelScoutOutput,
   SynthesisOutput,
 } from "@/lib/schema/research-schema";
+import { formatItemSources, formatSourceList } from "./markdown-sources";
 
 const AGENT_TITLE: Record<AgentId, string> = {
   "market-sizer": "Market Sizer",
@@ -34,12 +35,16 @@ function confidence(level: string): string {
   return level === "high" ? "🟢" : level === "medium" ? "🟡" : "🔴";
 }
 
+const EXCERPT_REVIEW = "_No claim review recorded in this excerpt._";
+
 function formatMarketSizer(o: MarketSizerOutput): string {
   const m = o.marketSize;
   return [
     `# 📊 ${AGENT_TITLE["market-sizer"]}`,
     ``,
     `> ${o.summary}`,
+    ``,
+    EXCERPT_REVIEW,
     ``,
     `## Market Size`,
     ``,
@@ -50,6 +55,8 @@ function formatMarketSizer(o: MarketSizerOutput): string {
     `| SOM (3yr) | ${fmtMoney(m.som, m.currency)} |`,
     `| Growth Rate | ${m.growthRate}%/yr (${m.growthTrend}) |`,
     ``,
+    formatItemSources(m.sources, o.citations),
+    ``,
     `## Key Trends`,
     ``,
     ...o.keyTrends.map((t) => `- ${t.impact === "positive" ? "📈" : t.impact === "negative" ? "📉" : "➡️"} **${t.trend}** — _${t.evidence}_`),
@@ -58,8 +65,8 @@ function formatMarketSizer(o: MarketSizerOutput): string {
     ``,
     ...o.targetSegments.map((s) => `- **${s.name}** (~${fmtMoney(s.size, m.currency)}): ${s.description}`),
     ``,
-    o.citations.length > 0 ? `## Sources\n\n${o.citations.map((c, i) => `${i + 1}. [${c.title}](${c.url || "#"}) ${confidence(c.confidence)} — _${c.snippet}_`).join("\n")}\n` : "",
-  ].filter(Boolean).join("\n");
+    `## Sources\n\n${formatSourceList(o.citations)}`,
+  ].join("\n");
 }
 
 function formatCompetitorAnalyst(o: CompetitorAnalystOutput): string {
@@ -67,6 +74,8 @@ function formatCompetitorAnalyst(o: CompetitorAnalystOutput): string {
     `# 🏆 ${AGENT_TITLE["competitor-analyst"]}`,
     ``,
     `> ${o.summary}`,
+    ``,
+    EXCERPT_REVIEW,
     ``,
     `## Competitors`,
     ``,
@@ -79,16 +88,19 @@ function formatCompetitorAnalyst(o: CompetitorAnalystOutput): string {
       c.marketShare !== undefined ? `- **Market Share:** ${c.marketShare}%` : null,
       `- **Differentiation:** ${c.differentiation}`,
       ``,
-      `**Strengths:** ${c.strengths.map((s) => s).join("; ")}`,
+      `**Strengths:** ${c.strengths.join("; ")}`,
+      `**Weaknesses:** ${c.weaknesses.join("; ")}`,
+      ``,
+      formatItemSources(c.citations, o.citations),
+      ``,
     ]),
-    `**Weaknesses:** ${o.competitors.flatMap((c) => c.weaknesses).join("; ")}`,
     ``,
     `## Market Gaps & Opportunities`,
     ``,
     ...o.gaps.map((g) => `- **${g.gap}** _(${g.difficulty} difficulty)_\n  _Opportunity:_ ${g.opportunity}`),
     ``,
-    o.citations.length > 0 ? `## Sources\n\n${o.citations.map((c, i) => `${i + 1}. [${c.title}](${c.url || "#"}) ${confidence(c.confidence)} — _${c.snippet}_`).join("\n")}\n` : "",
-  ].filter(Boolean).join("\n");
+    `## Sources\n\n${formatSourceList(o.citations)}`,
+  ].join("\n");
 }
 
 function formatPainDetective(o: PainDetectiveOutput): string {
@@ -96,6 +108,8 @@ function formatPainDetective(o: PainDetectiveOutput): string {
     `# 💬 ${AGENT_TITLE["pain-detective"]}`,
     ``,
     `> ${o.summary}`,
+    ``,
+    EXCERPT_REVIEW,
     ``,
     `## Pain Points`,
     ``,
@@ -107,6 +121,8 @@ function formatPainDetective(o: PainDetectiveOutput): string {
       ...p.quotes.slice(0, 2).map((q) => `> "${q.text}"\n>\n> _— ${q.source}_`),
       ``,
       `**Affected segments:** ${p.userSegments.join(", ")}`,
+      ``,
+      formatItemSources(p.citations, o.citations),
       ``,
     ]),
     `## Unmet Needs`,
@@ -123,8 +139,8 @@ function formatPainDetective(o: PainDetectiveOutput): string {
       `**Frustrations:** ${p.frustrations.join("; ")}`,
       ``,
     ]),
-    o.citations.length > 0 ? `## Sources\n\n${o.citations.map((c, i) => `${i + 1}. [${c.title}](${c.url || "#"}) ${confidence(c.confidence)} — _${c.snippet}_`).join("\n")}\n` : "",
-  ].filter(Boolean).join("\n");
+    `## Sources\n\n${formatSourceList(o.citations)}`,
+  ].join("\n");
 }
 
 function formatPricingScout(o: PricingScoutOutput): string {

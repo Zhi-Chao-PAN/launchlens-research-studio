@@ -49,7 +49,7 @@ afterEach(() => {
 
 // Import after the mocks are wired so they apply.
 import { ExportActions } from "@/components/report/ExportActions";
-import type { AgentId, AgentOutput, SynthesisOutput } from "@/lib/schema/research-schema";
+import { createEmptyAgentsRecord, type AgentId, type AgentOutput, type ResearchSession, type SynthesisOutput } from "@/lib/schema/research-schema";
 
 function fullOutputs(): Record<AgentId, AgentOutput> {
   const syn: SynthesisOutput = {
@@ -112,25 +112,37 @@ function fullOutputs(): Record<AgentId, AgentOutput> {
   };
 }
 
-const baseProps = {
-  sessionId: "sess-abc12345",
-  query: "AI-powered note-taking tool for indie SaaS founders",
-  keywords: ["ai", "notes", "saas"],
-};
+function fullSession(): ResearchSession {
+  const agents = createEmptyAgentsRecord();
+  for (const output of Object.values(fullOutputs())) {
+    agents[output.agent] = {
+      id: output.agent, status: "done", progress: 100, currentStep: "Done", output,
+    };
+  }
+  return {
+    id: "sess-abc12345",
+    query: "AI-powered note-taking tool for indie SaaS founders",
+    keywords: ["ai", "notes", "saas"],
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:01:00.000Z",
+    status: "completed",
+    agents,
+    citations: [],
+  };
+}
 
 describe("ExportActions — Send to LaunchLens AI button (R231)", () => {
   it("renders the button when synthesis is available", () => {
-    render(<ExportActions {...baseProps} outputs={fullOutputs()} />);
+    render(<ExportActions session={fullSession()} />);
     const btn = screen.getByTestId("send-to-launchlens-ai");
     expect(btn).toBeTruthy();
     expect(btn.textContent).toContain("Send to LaunchLens AI");
   });
 
   it("disables the button when synthesis is missing", () => {
-    const outputs = fullOutputs();
-    // @ts-expect-error - intentionally removing synthesis for the test
-    delete outputs.synthesis;
-    render(<ExportActions {...baseProps} outputs={outputs} />);
+    const session = fullSession();
+    delete session.agents.synthesis.output;
+    render(<ExportActions session={session} />);
     const btn = screen.getByTestId("send-to-launchlens-ai") as HTMLButtonElement;
     expect(btn.disabled).toBe(true);
   });
@@ -138,7 +150,7 @@ describe("ExportActions — Send to LaunchLens AI button (R231)", () => {
   it("opens launchlens-ai in a new tab with #brief=<base64url>", () => {
     const openSpy = vi.spyOn(window, "open").mockReturnValue({} as Window);
 
-    render(<ExportActions {...baseProps} outputs={fullOutputs()} />);
+    render(<ExportActions session={fullSession()} />);
     fireEvent.click(screen.getByTestId("send-to-launchlens-ai"));
 
     expect(openSpy).toHaveBeenCalledTimes(1);
@@ -179,7 +191,7 @@ describe("ExportActions — Send to LaunchLens AI button (R231)", () => {
     );
     const openSpy = vi.spyOn(window, "open").mockReturnValue({} as Window);
 
-    render(<ExportActions {...baseProps} outputs={fullOutputs()} />);
+    render(<ExportActions session={fullSession()} />);
     fireEvent.click(screen.getByTestId("send-to-launchlens-ai"));
 
     const [url] = openSpy.mock.calls[0] as [string, string, string];
@@ -195,7 +207,7 @@ describe("ExportActions — Send to LaunchLens AI button (R231)", () => {
     process.env.NEXT_PUBLIC_LAUNCHLENS_AI_URL = "https://launchlens-ai.staging.example.com/";
     const openSpy = vi.spyOn(window, "open").mockReturnValue({} as Window);
     try {
-      render(<ExportActions {...baseProps} outputs={fullOutputs()} />);
+      render(<ExportActions session={fullSession()} />);
       fireEvent.click(screen.getByTestId("send-to-launchlens-ai"));
       const [url] = openSpy.mock.calls[0] as [string, string, string];
       // trailing slash is stripped before concatenation
@@ -208,7 +220,7 @@ describe("ExportActions — Send to LaunchLens AI button (R231)", () => {
 
   it("surfaces a toast when the popup is blocked (window.open returns null)", () => {
     const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
-    render(<ExportActions {...baseProps} outputs={fullOutputs()} />);
+    render(<ExportActions session={fullSession()} />);
     // No throw — the component should swallow null and surface a hint.
     expect(() => fireEvent.click(screen.getByTestId("send-to-launchlens-ai"))).not.toThrow();
     expect(openSpy).toHaveBeenCalledTimes(1);
@@ -218,9 +230,7 @@ describe("ExportActions — Send to LaunchLens AI button (R231)", () => {
     const openSpy = vi.spyOn(window, "open").mockReturnValue({} as Window);
     render(
       <ExportActions
-        {...baseProps}
-        query="面向中国创业者的 AI 笔记应用 🚀"
-        outputs={fullOutputs()}
+        session={{ ...fullSession(), query: "面向中国创业者的 AI 笔记应用 🚀" }}
       />,
     );
     fireEvent.click(screen.getByTestId("send-to-launchlens-ai"));
@@ -239,14 +249,14 @@ describe("ExportActions — Send to LaunchLens AI button (R231)", () => {
 
 describe("ExportActions — download fallback (R231)", () => {
   it("still renders the .json download button as a fallback", () => {
-    render(<ExportActions {...baseProps} outputs={fullOutputs()} />);
+    render(<ExportActions session={fullSession()} />);
     const downloadBtn = screen.getByText(/Export LaunchLens brief \(\.json\)/);
     expect(downloadBtn).toBeTruthy();
   });
 
   it("clicking the download button does not invoke window.open", () => {
     const openSpy = vi.spyOn(window, "open").mockReturnValue({} as Window);
-    render(<ExportActions {...baseProps} outputs={fullOutputs()} />);
+    render(<ExportActions session={fullSession()} />);
     fireEvent.click(screen.getByText(/Export LaunchLens brief \(\.json\)/));
     expect(openSpy).not.toHaveBeenCalled();
   });

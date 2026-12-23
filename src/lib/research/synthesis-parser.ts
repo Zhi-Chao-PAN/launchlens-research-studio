@@ -78,6 +78,12 @@ export function computeSourceCitationMap(
  * Handles common edge cases like markdown-wrapped JSON.
  */
 export function parseSynthesis(result: string): SynthesisOutput | null {
+  const parsed = parseStoredResultObject(result);
+  return parsed && "execSummary" in parsed ? parsed as unknown as SynthesisOutput : null;
+}
+
+/** Read the saved object before any view-specific defaults or projections. */
+export function parseStoredResultObject(result: string): Record<string, unknown> | null {
   if (!result || !result.trim()) return null;
 
   let jsonStr = result.trim();
@@ -94,11 +100,10 @@ export function parseSynthesis(result: string): SynthesisOutput | null {
   }
 
   try {
-    const parsed = JSON.parse(jsonStr);
-    if (parsed && typeof parsed === "object" && "execSummary" in parsed) {
-      return parsed as SynthesisOutput;
-    }
-    return null;
+    const parsed: unknown = JSON.parse(jsonStr);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : null;
   } catch {
     return null;
   }

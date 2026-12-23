@@ -1,30 +1,19 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-﻿"use client";
+"use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useMemo } from "react";
 import { useToast } from "@/components/toast/ToastContext";
-import type {
-  AgentId,
-  AgentOutput,
-  ResearchSession,
-  ValidationLedger,
-} from "@/lib/schema/research-schema";
-import type { ResearchModeId } from "@/lib/research/research-modes";
-import { generateMarkdownReport } from "@/lib/export/markdown-formatter";
-import { buildResearchExport, serializeJSON } from "@/lib/export/json-formatter";
+import type { ResearchSession } from "@/lib/schema/research-schema";
+import { markdownFromResearchExport } from "@/lib/export/markdown-formatter";
+import { buildResearchExport, getSessionOutputs, serializeJSON } from "@/lib/export/json-formatter";
 import { toLaunchLensBrief, serializeBrief, getLaunchLensAiUrl } from "@/lib/export/brief-mapper";
 import { briefHashFor } from "@/lib/export/base64url";
 import { generateCSVBundle } from "@/lib/export/csv-formatter";
+import { useLocale } from "@/lib/i18n/LocaleProvider";
 import { getNotes } from "@/lib/research/notes";
 import { stage2SearchFromCurrentUrl } from "@/lib/analytics/stage2-context";
 
 interface ExportActionsProps {
-  sessionId: string;
-  query: string;
-  keywords: string[];
-  outputs: Record<AgentId, AgentOutput | null>;
-  mode?: ResearchModeId;
-  validation?: ValidationLedger;
+  session: ResearchSession;
 }
 
 function downloadFile(content: string, filename: string, type: string): void {
@@ -53,19 +42,16 @@ function downloadMultipleFiles(files: Record<string, string>): void {
 
 type CopyKind = "brief" | "full-md" | "json" | "launchlens" | null;
 
-export function ExportActions({
-  sessionId,
-  query,
-  keywords,
-  outputs,
-  mode,
-  validation,
-}: ExportActionsProps) {
+export function ExportActions({ session }: ExportActionsProps) {
+  const { locale } = useLocale();
+  const [includeNotes, setIncludeNotes] = useState(false);
+  const sessionId = session.id;
+  const outputs = useMemo(() => getSessionOutputs(session), [session]);
   const { showToast } = useToast();
   const [copied, setCopied] = useState<CopyKind>(null);
   const [isExporting, setIsExporting] = useState(false);
 
-  const completedCount = (Object.values(outputs) as (AgentOutput | null)[]).filter(Boolean).length;
+  const completedCount = Object.values(session.agents).filter((agent) => agent.status === "done" && agent.output).length;
 
   const flashCopied = useCallback((kind: CopyKind) => {
     setCopied(kind);
@@ -93,18 +79,25 @@ export function ExportActions({
     }
   }, [flashCopied, showToast]);
 
+  const buildReport = useCallback(() => {
+    const notes = includeNotes ? getNotes(session.id) : null;
+    if (includeNotes) setIncludeNotes(false);
+    const exportNotes = notes ? {
+      personalNote: notes.personalNote,
+      tags: notes.tags,
+      rating: notes.rating,
+      isStarred: notes.isStarred,
+      isArchived: notes.isArchived,
+      updatedAt: notes.updatedAt,
+      lastOpenedAt: notes.lastOpenedAt,
+    } : undefined;
+    return buildResearchExport(session, exportNotes);
+  }, [session, includeNotes]);
+
   const handleExportMarkdown = useCallback(() => {
     setIsExporting(true);
     try {
-      const notes = getNotes(sessionId);
-      const personalNotes = notes ? {
-        personalNote: notes.personalNote,
-        tags: notes.tags,
-        rating: notes.rating,
-        isStarred: notes.isStarred,
-        updatedAt: notes.updatedAt,
-      } : undefined;
-      const md = generateMarkdownReport({ sessionId, query, keywords, outputs, personalNotes });
+      const md = markdownFromResearchExport(buildReport());
       downloadFile(md, `research-report-${sessionId.slice(0, 8)}.md`, "text/markdown;charset=utf-8");
     } catch (err) {
       console.error("Markdown export failed:", err);
@@ -112,27 +105,12 @@ export function ExportActions({
     } finally {
       setIsExporting(false);
     }
-  }, [sessionId, query, keywords, outputs, showToast]);
+  }, [sessionId, buildReport, showToast]);
 
   const handleExportJSON = useCallback(() => {
     setIsExporting(true);
     try {
-      const notes = getNotes(sessionId);
-      const exportNotes = notes ? {
-        personalNote: notes.personalNote,
-        tags: notes.tags,
-        rating: notes.rating,
-        isStarred: notes.isStarred,
-        isArchived: notes.isArchived,
-        updatedAt: notes.updatedAt,
-        lastOpenedAt: notes.lastOpenedAt,
-      } : undefined;
-      const exportData = buildResearchExport(
-        { id: sessionId, query, keywords, createdAt: "", updatedAt: "", status: "completed", agents: {} as any, citations: [] },
-        outputs,
-        exportNotes
-      );
-      const json = serializeJSON(exportData, true);
+      const json = serializeJSON(buildReport(), true);
       downloadFile(json, `research-report-${sessionId.slice(0, 8)}.json`, "application/json;charset=utf-8");
     } catch (err) {
       console.error("JSON export failed:", err);
@@ -140,7 +118,7 @@ export function ExportActions({
     } finally {
       setIsExporting(false);
     }
-  }, [sessionId, query, keywords, outputs, showToast]);
+  }, [sessionId, buildReport, showToast]);
 
   const handleExportCSV = useCallback(() => {
     setIsExporting(true);
@@ -167,89 +145,28 @@ export function ExportActions({
 
   const handlePrint = useCallback(() => { window.print(); }, []);
 
-  // Build a minimal ResearchSession from the props the panel already has, so the
-  // structured brief mapper can run client-side without fetching the full session.
-  // Shared by Copy / Export / Send — all three now produce the SAME envelope so a
-  // user copying a brief and a user clicking "Send" hand launchlens-ai identical
-  // data (R252: unify the three brief sources that previously diverged).
-  const buildSessionFromProps = useCallback((): ResearchSession => {
-    const agents = {} as ResearchSession["agents"];
-    (Object.keys(outputs) as AgentId[]).forEach((id) => {
-      const output = outputs[id];
-      agents[id] = {
-        id,
-        status: output ? "done" : "idle",
-        progress: output ? 100 : 0,
-        currentStep: output ? "Done" : "",
-        output: output ?? undefined,
-      };
-    });
-    return {
-      id: sessionId,
-      query,
-      keywords,
-      ...(mode ? { mode } : {}),
-      createdAt: "",
-      updatedAt: "",
-      status: "completed",
-      agents,
-      citations: [],
-      ...(validation ? { validation } : {}),
-    };
-  }, [sessionId, query, keywords, outputs, mode, validation]);
-
-  // R252: Copy now emits the structured envelope (same object Send/Export use),
-  // not the legacy free-text markdown brief. A user who copies and a user who
-  // clicks "Send" hand launchlens-ai byte-identical data.
   const handleCopyBrief = useCallback(() => {
     if (!outputs.synthesis) {
       showToast("Synthesis report is not yet available.", "error");
       return;
     }
-    const brief = toLaunchLensBrief(buildSessionFromProps());
+    const brief = toLaunchLensBrief(session);
     const json = serializeBrief(brief, true);
     copyToClipboard(json, "brief");
-  }, [outputs, buildSessionFromProps, copyToClipboard, showToast]);
+  }, [outputs, session, copyToClipboard, showToast]);
 
   const handleCopyFullMarkdown = useCallback(() => {
-    const notes = getNotes(sessionId);
-    const personalNotes = notes ? {
-      personalNote: notes.personalNote,
-      tags: notes.tags,
-      rating: notes.rating,
-      isStarred: notes.isStarred,
-      updatedAt: notes.updatedAt,
-    } : undefined;
-    const md = generateMarkdownReport({ sessionId, query, keywords, outputs, personalNotes });
-    copyToClipboard(md, "full-md");
-  }, [sessionId, query, keywords, outputs, copyToClipboard]);
+    copyToClipboard(markdownFromResearchExport(buildReport()), "full-md");
+  }, [buildReport, copyToClipboard]);
 
   const handleCopyJSON = useCallback(() => {
-    const notes = getNotes(sessionId);
-    const exportNotes = notes ? {
-      personalNote: notes.personalNote,
-      tags: notes.tags,
-      rating: notes.rating,
-      isStarred: notes.isStarred,
-      isArchived: notes.isArchived,
-      updatedAt: notes.updatedAt,
-      lastOpenedAt: notes.lastOpenedAt,
-    } : undefined;
-    const exportData = buildResearchExport(
-      { id: sessionId, query, keywords, createdAt: "", updatedAt: "", status: "completed", agents: {} as any, citations: [] },
-      outputs,
-      exportNotes
-    );
-    const json = serializeJSON(exportData, false);
-    copyToClipboard(json, "json");
-  }, [sessionId, query, keywords, outputs, copyToClipboard]);
+    copyToClipboard(serializeJSON(buildReport(), false), "json");
+  }, [buildReport, copyToClipboard]);
 
-  // Build a minimal ResearchSession from the props the panel already has, so the
-  // structured brief mapper can run client-side without fetching the full session.
   const handleExportLaunchLens = useCallback(() => {
     setIsExporting(true);
     try {
-      const brief = toLaunchLensBrief(buildSessionFromProps());
+      const brief = toLaunchLensBrief(session);
       const json = serializeBrief(brief, true);
       downloadFile(json, `launchlens-brief-${sessionId.slice(0, 8)}.json`, "application/json;charset=utf-8");
     } catch (err) {
@@ -258,7 +175,7 @@ export function ExportActions({
     } finally {
       setIsExporting(false);
     }
-  }, [sessionId, buildSessionFromProps, showToast]);
+  }, [sessionId, session, showToast]);
 
   // R231: one-click send-to-launchlens-ai via #brief=<base64url> hash
   // fragment. launchlens-ai (commit 98ad77a, brief-fragment.ts) auto-detects
@@ -304,7 +221,7 @@ export function ExportActions({
     }, 6000);
 
     try {
-      const brief = toLaunchLensBrief(buildSessionFromProps());
+      const brief = toLaunchLensBrief(session);
       // Compact JSON keeps the URL shorter; the launchlens-ai decoder accepts
       // any valid JSON string.
       const compactJson = serializeBrief(brief, false);
@@ -336,7 +253,7 @@ export function ExportActions({
     } finally {
       setIsExporting(false);
     }
-  }, [outputs, buildSessionFromProps, showToast]);
+  }, [outputs, session, showToast]);
 
   return (
     <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
@@ -349,6 +266,13 @@ export function ExportActions({
       <p className="text-xs text-slate-500 mb-3">
         Download the report, or copy a version to paste into other tools.
       </p>
+      <label className="mb-3 flex items-start gap-2 text-xs text-foreground">
+        <input type="checkbox" className="mt-0.5" checked={includeNotes}
+          onChange={(event) => setIncludeNotes(event.target.checked)} />
+        {locale === "zh-CN"
+          ? "下次复制或下载 Markdown 或 JSON 报告时，附上个人笔记、标签和评分等记录"
+          : "Include personal notes, tags, rating and activity in the next Markdown or JSON report copy or download"}
+      </label>
       <div className="space-y-2">
         <button onClick={handleExportMarkdown} disabled={isExporting}
           className="w-full py-2 px-3 text-sm font-medium bg-slate-50 hover:bg-slate-100 text-slate-700 rounded-lg transition-colors text-left flex items-center gap-2 disabled:opacity-50">

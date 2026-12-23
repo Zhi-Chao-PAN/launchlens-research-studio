@@ -454,7 +454,7 @@ function isReviewerIdentity(value: unknown): value is ClaimReviewerIdentity {
   );
 }
 
-function isClaimReviewFinding(
+export function isClaimReviewFinding(
   value: unknown,
   claimsById: ReadonlyMap<string, ResearchClaim>,
   reviewSourcesById: ReadonlyMap<string, ValidationLedgerV2["reviewSources"][number]>,
@@ -512,7 +512,7 @@ function isClaimReviewFinding(
   return true;
 }
 
-function isClaimAdjudication(
+export function isClaimAdjudication(
   value: unknown,
   claimsById: ReadonlyMap<string, ResearchClaim>,
   policy: ReturnType<typeof deriveDeterministicAdjudication>,

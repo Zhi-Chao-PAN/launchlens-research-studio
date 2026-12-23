@@ -1,15 +1,21 @@
 ﻿// JSON formatter for research reports
-// Produces a stable, versioned export schema suitable for downstream tooling,
-// persistence, and re-import.
+// Produces the versioned full-report format used by the Studio export actions.
 
-import type {
-  AgentId,
-  AgentOutput,
-  ResearchSession,
-  SourceCitation,
+import {
+  agentIdsByOrder,
+  type AgentId,
+  type AgentOutput,
+  type AgentState,
+  type ResearchSession,
+  type SourceCitation,
 } from "@/lib/schema/research-schema";
+import { buildCitationIndex, type CitationIndex } from "./citation-index";
 
-export const EXPORT_SCHEMA_VERSION = "1.0.0";
+export const EXPORT_SCHEMA_VERSION = "1.2.0";
+
+type ExportAgentStatus = Pick<AgentState, "status" | "progress" | "currentStep" | "degraded" | "degradedReason"> & {
+  hasOutput: boolean;
+};
 
 export interface ResearchExport {
   schemaVersion: string;
@@ -22,7 +28,8 @@ export interface ResearchExport {
     createdAt: string;
     updatedAt: string;
     status: ResearchSession["status"];
-    agentStatuses: Record<AgentId, { status: string; progress: number; hasOutput: boolean; currentStep: string }>;
+    mode?: ResearchSession["mode"];
+    agentStatuses: Record<AgentId, ExportAgentStatus>;
   };
   meta: {
     completedAgents: AgentId[];
@@ -41,22 +48,57 @@ export interface ResearchExport {
     lastOpenedAt?: number;
   };
   outputs: Record<AgentId, AgentOutput | null>;
-  citations: SourceCitation[];
+  citations: (SourceCitation & { passageIndexes?: number[] })[];
+  /** Present in v1.2 and later. Item references resolve within their own agent. */
+  citationIndex?: CitationIndex;
+  evidence?: ResearchSession["evidence"];
+  validation?: ResearchSession["validation"];
+}
+
+export function getSessionOutputs(session: ResearchSession): Record<AgentId, AgentOutput | null> {
+  const entries = agentIdsByOrder().map(id => [id, session.agents[id]?.output ?? null]);
+  return Object.fromEntries(entries) as Record<AgentId, AgentOutput | null>;
+}
+
+function buildCitationCatalog(outputs: ResearchExport["outputs"], index: CitationIndex): ResearchExport["citations"] {
+  const indexesById = new Map<string, number[]>();
+  index.passages.forEach((passage, i) => {
+    for (const id of new Set(passage.references.map(ref => ref.citationId))) {
+      const indexes = indexesById.get(id);
+      if (indexes) indexes.push(i);
+      else indexesById.set(id, [i]);
+    }
+  });
+
+  const byId = new Map<string, ResearchExport["citations"][number]>();
+  for (const agent of agentIdsByOrder()) {
+    const output = outputs[agent];
+    if (output?.agent !== agent || !Array.isArray(output.citations)) continue;
+    for (const source of output.citations) {
+      if (typeof source?.id !== "string" || !source.id.trim()) continue;
+      const row = byId.get(source.id);
+      if (!row) {
+        byId.set(source.id, { ...source, passageIndexes: indexesById.get(source.id) ?? [] });
+        continue;
+      }
+      // Historical IDs can also be reused for different documents. A single
+      // URL or excerpt is safe for an ID lookup only when its records agree.
+      if (row.url !== source.url) {
+        delete row.url;
+        row.snippet = "";
+      }
+      const excerpt = typeof source.snippet === "string" ? source.snippet.trim() : "";
+      if (typeof row.snippet !== "string" || row.snippet.trim() !== excerpt) row.snippet = "";
+    }
+  }
+  return [...byId.values()];
 }
 
 export function buildResearchExport(
-  session: Pick<ResearchSession, "id" | "query" | "keywords" | "createdAt" | "updatedAt" | "status" | "agents" | "citations">,
-  outputs: Record<AgentId, AgentOutput | null>,
-  notes?: {
-    personalNote: string;
-    tags: string[];
-    rating: number;
-    isStarred: boolean;
-    isArchived: boolean;
-    updatedAt?: number;
-    lastOpenedAt?: number;
-  },
+  session: ResearchSession,
+  notes?: ResearchExport["notes"],
 ): ResearchExport {
+  const outputs = getSessionOutputs(session);
   const completedAgents: AgentId[] = [];
   const agentStatuses: ResearchExport["session"]["agentStatuses"] = {} as ResearchExport["session"]["agentStatuses"];
 
@@ -66,28 +108,16 @@ export function buildResearchExport(
       progress: state.progress,
       hasOutput: !!state.output,
       currentStep: state.currentStep,
+      degraded: state.degraded,
+      degradedReason: state.degradedReason,
     };
     if (state.status === "done" && state.output) {
       completedAgents.push(id);
     }
   }
 
-  const allCitations: SourceCitation[] = [];
-  for (const id of completedAgents) {
-    const output = outputs[id];
-    if (output?.citations) {
-      allCitations.push(...output.citations);
-    }
-  }
-
-  // Deduplicate citations by ID
-  const seen = new Set<string>();
-  const uniqueCitations: SourceCitation[] = [];
-  for (const c of allCitations) {
-    if (seen.has(c.id)) continue;
-    seen.add(c.id);
-    uniqueCitations.push(c);
-  }
+  const citationIndex = buildCitationIndex(outputs);
+  const uniqueCitations = buildCitationCatalog(outputs, citationIndex);
 
   const high = uniqueCitations.filter((c) => c.confidence === "high").length;
   const medium = uniqueCitations.filter((c) => c.confidence === "medium").length;
@@ -104,6 +134,7 @@ export function buildResearchExport(
       createdAt: session.createdAt,
       updatedAt: session.updatedAt,
       status: session.status,
+      mode: session.mode,
       agentStatuses,
     },
     meta: {
@@ -116,6 +147,9 @@ export function buildResearchExport(
     notes,
     outputs,
     citations: uniqueCitations,
+    citationIndex,
+    evidence: session.evidence,
+    validation: session.validation,
   };
 }
 
