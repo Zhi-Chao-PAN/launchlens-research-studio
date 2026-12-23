@@ -8,6 +8,7 @@ import { CommandPaletteProvider } from "@/components/command-palette/CommandPale
 import { CommandPalette } from "@/components/command-palette/CommandPalette";
 import { GlobalCommands } from "@/components/command-palette/GlobalCommands";
 import { ToastProvider } from "@/components/toast/ToastContext";
+import { NotificationNavigation } from "@/components/ui/NotificationNavigation";
 import { NetworkStatus } from "@/components/ui/NetworkStatus";
 import { KeyboardCheatsheetGlobal } from "@/components/keyboard/KeyboardCheatsheetGlobal";
 import { ThemeProvider } from "next-themes";
@@ -143,6 +144,7 @@ export default async function RootLayout({
                   {children}
                   <CommandPalette />
                   <GlobalCommands />
+                  <NotificationNavigation />
                   <NetworkStatus />
                   <KeyboardCheatsheetGlobal />
                 </CommandPaletteProvider>

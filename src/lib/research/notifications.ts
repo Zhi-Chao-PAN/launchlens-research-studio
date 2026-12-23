@@ -1,3 +1,5 @@
+import { OPEN_RESEARCH_NOTIFICATION, researchNotificationHref } from "./notification-navigation";
+import { isValidResearchRunId } from "./run-id-validation";
 import { addNotification } from "./notification-store";
 /**
  * Browser notification system.
@@ -47,7 +49,7 @@ export async function requestNotificationPermission(): Promise<boolean> {
  * Will be shown when the research completes (polling or SSE detects completion).
  */
 export function registerPendingNotification(runId: string, query: string): void {
-  if (typeof localStorage === "undefined") return;
+  if (!isValidResearchRunId(runId) || typeof localStorage === "undefined") return;
   
   try {
     const pending: PendingNotification[] = getPendingNotifications();
@@ -69,7 +71,7 @@ export function registerPendingNotification(runId: string, query: string): void 
 function isValidPendingNotification(v: unknown): v is PendingNotification {
   if (!v || typeof v !== "object") return false;
   const n = v as Record<string, unknown>;
-  if (typeof n.runId !== "string" || !n.runId) return false;
+  if (!isValidResearchRunId(n.runId)) return false;
   if (typeof n.query !== "string") return false;
   if (typeof n.createdAt !== "number" || !Number.isFinite(n.createdAt)) return false;
   return true;
@@ -108,12 +110,12 @@ export function clearPendingNotification(runId: string): void {
 
 /**
  * Show a notification for a completed research.
- */
-/**
- * Show a notification for a completed research.
  * Also dispatches an in-app notification event.
  */
 export function showResearchCompleteNotification(runId: string, query: string, status: "completed" | "failed" = "completed"): void {
+  const link = researchNotificationHref(runId);
+  if (!link) return;
+
   // Dispatch in-app notification event first
   if (typeof window !== "undefined") {
     try {
@@ -122,7 +124,7 @@ export function showResearchCompleteNotification(runId: string, query: string, s
         type: status === "completed" ? "research-complete" : "research-failed",
         title: status === "completed" ? "Research complete" : "Research failed",
         body: query.length > 120 ? query.slice(0, 120) + "..." : query,
-        link: "/research/" + runId,
+        link,
         metadata: { runId },
       });
       window.dispatchEvent(new CustomEvent("launchlens-notification"));
@@ -144,15 +146,25 @@ export function showResearchCompleteNotification(runId: string, query: string, s
       requireInteraction: false,
     });
     
-    notification.onclick = () => {
-      window.focus();
-      window.location.href = "/research/" + runId;
+    const timeout = setTimeout(() => {
+      notification.onclick = null;
       notification.close();
+    }, 5000);
+    notification.onclick = () => {
+      if (!notification.onclick) return;
+      notification.onclick = null;
+      clearTimeout(timeout);
+      try {
+        window.focus();
+        window.dispatchEvent(new CustomEvent(OPEN_RESEARCH_NOTIFICATION, {
+          detail: { runId },
+          cancelable: true,
+        }));
+      } finally {
+        notification.close();
+      }
     };
-    
-    // Auto close after 5 seconds
-    setTimeout(() => notification.close(), 5000);
-    
+
     // Clear from pending
     clearPendingNotification(runId);
   } catch {

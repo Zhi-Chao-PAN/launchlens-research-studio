@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
+import { notificationHref } from "@/lib/research/notification-navigation";
 import {
   getNotifications,
   getUnreadCount,
@@ -48,7 +49,10 @@ export function NotificationCenter() {
   const buttonRef = useRef<HTMLButtonElement>(null);
 
   const refresh = useCallback(() => {
-    setNotifications(getNotifications());
+    setNotifications(getNotifications().map(notification => ({
+      ...notification,
+      link: notificationHref(notification),
+    })));
     setUnreadCount(getUnreadCount());
   }, []);
 
