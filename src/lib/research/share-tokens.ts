@@ -6,6 +6,8 @@
  */
 
 import crypto from "crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { getResearchRun, type ResearchRun } from "./storage";
 import { LEGACY_PUBLIC_SHARE_COMPAT_UNTIL_MS } from "./share-compat";
 
@@ -46,68 +48,32 @@ export interface LegacyPublicRunShare {
 
 let shareStoragePath: string | null = null;
 
-// Lazy-loaded fs/path for server-side disk persistence
-let fsModule: typeof import("fs") | null = null;
-let pathModule: typeof import("path") | null = null;
-
-function getFs(): typeof import("fs") | null {
-  if (typeof window !== "undefined") return null;
-  if (fsModule) return fsModule;
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    fsModule = require("fs");
-    return fsModule;
-  } catch {
-    return null;
-  }
-}
-
-function getPath(): typeof import("path") | null {
-  if (typeof window !== "undefined") return null;
-  if (pathModule) return pathModule;
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    pathModule = require("path");
-    return pathModule;
-  } catch {
-    return null;
-  }
-}
-
-// Initialize disk persistence if storage dir configured
+// This server module already depends on Node storage. Read only the runtime
+// file, never enumerate or trace the user-configured directory into builds.
 if (typeof window === "undefined" && process.env.LAUNCHLENS_STORAGE_DIR) {
-  const fs = getFs();
-  const path = getPath();
-  if (fs && path) {
-    const dir = process.env.LAUNCHLENS_STORAGE_DIR;
-    try {
-      if (!fs.existsSync(dir)) {
-        fs.mkdirSync(dir, { recursive: true });
-      }
-    } catch {
-      // ignore
+  const directory = process.env.LAUNCHLENS_STORAGE_DIR;
+  shareStoragePath = join(/* turbopackIgnore: true */ directory, "share-tokens.json");
+  try {
+    mkdirSync(/* turbopackIgnore: true */ directory, { recursive: true });
+  } catch {
+    // Existing storage may still be readable.
+  }
+  try {
+    const raw = readFileSync(/* turbopackIgnore: true */ shareStoragePath, "utf8");
+    const data = JSON.parse(raw);
+    for (const token of data) {
+      shareTokens.set(token.token, token);
     }
-    shareStoragePath = path.join(/*turbopackIgnore: true*/ dir, "share-tokens.json");
-    if (fs.existsSync(shareStoragePath)) {
-      try {
-        const data = JSON.parse(fs.readFileSync(shareStoragePath, "utf8"));
-        for (const token of data) {
-          shareTokens.set(token.token, token);
-        }
-      } catch {
-        // Corrupted file, start fresh
-      }
-    }
+  } catch {
+    // Missing or unreadable data leaves legacy shares unavailable.
   }
 }
 
 function persistShares() {
   if (!shareStoragePath || typeof window !== "undefined") return;
-  const fs = getFs();
-  if (!fs) return;
   try {
     const all = Array.from(shareTokens.values());
-    fs.writeFileSync(shareStoragePath, JSON.stringify(all, null, 2));
+    writeFileSync(/* turbopackIgnore: true */ shareStoragePath, JSON.stringify(all, null, 2));
   } catch {
     // Best effort
   }

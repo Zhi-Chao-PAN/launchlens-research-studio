@@ -23,6 +23,14 @@ const nextConfig: NextConfig = {
   turbopack: {
     root: process.cwd(),
   },
+  // Runtime storage can be outside the project. Keep local test artifacts
+  // and source fixtures out of server traces even with a dynamic data root.
+  outputFileTracingExcludes: {
+    "/*": [
+      "./baselines/**/*", "./coverage/**/*", "./screenshots/**/*", "./output/**/*",
+      "./test-results/**/*", "./e2e/**/*", "./docs/**/*", "./src/**/*.test.*",
+    ],
+  },
   async headers() {
     return [
       {

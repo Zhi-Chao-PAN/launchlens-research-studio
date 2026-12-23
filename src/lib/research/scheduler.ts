@@ -75,7 +75,7 @@ declare global {
 
 function getSchedulesDir(): string | null {
   if (!STORAGE_DIR) return null;
-  const dir = path.join(/*turbopackIgnore: true*/ STORAGE_DIR, "research", "schedules");
+  const dir = path.join(STORAGE_DIR, "research", "schedules");
   try {
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
@@ -94,7 +94,10 @@ function loadSchedulesFromDisk(): Map<string, ResearchSchedule> {
     const files = fs.readdirSync(dir).filter((f) => f.endsWith(".json"));
     for (const file of files) {
       try {
-        const raw = fs.readFileSync(path.join(/* turbopackIgnore: true */ dir, file), "utf8");
+        // Keep the static storage suffix visible to the file tracer. A join
+        // of two unknown values can otherwise match the entire application.
+        const filePath = path.join(STORAGE_DIR, "research", "schedules", file);
+        const raw = fs.readFileSync(/* turbopackIgnore: true */ filePath, "utf8");
         const s = JSON.parse(raw) as ResearchSchedule;
         map.set(s.id, s);
       } catch {
